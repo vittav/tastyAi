@@ -60,6 +60,18 @@ The pipeline SHALL set `total_time_min` by adding up the time mentions found in 
 #### Scenario: Unrealistic totals are capped
 - **WHEN** the sum is over 1440 minutes
 - **THEN** `total_time_min` is 1440
+
+#### Scenario: Times written as words
+- **WHEN** the directions say "an hour", "three hours" or "half an hour"
+- **THEN** they count as 60, 180 and 30 minutes
+
+#### Scenario: Repeated actions don't add up
+- **WHEN** the directions say "stir every 5 minutes"
+- **THEN** that mention isn't counted
+
+#### Scenario: Overnight counts once
+- **WHEN** "overnight" appears more than once
+- **THEN** 480 minutes are added only once
  
 ### Requirement: Classify carb level
 The pipeline SHALL set `carb_level` to "low", "medium" or "high" by counting how many `NER` items are high-carb. An item counts when its last word, in singular form, is in the high-carb list (pasta, spaghetti, noodle, macaroni, flour, sugar, rice, potato, bread, tortilla, crust, cereal, syrup, honey, oat and similar). Matching on the last word avoids things like "sugar snap peas" or "rice vinegar".
@@ -96,7 +108,7 @@ The pipeline SHALL set `cuisine` to one of "italian", "mexican", "asian", "india
 - **THEN** the one whose keyword appears in the title wins, and if still tied it's "other"
  
 ### Requirement: Tag diets
-The pipeline SHALL set `diet_tags` as a list that can contain "vegetarian", "vegan" and "gluten_free", based on the items in `NER`.
+based on the items in `NER` and the ingredients text, since NER is often incomplete. Gelatin, lard and suet count as meat.
  
 #### Scenario: Vegetarian
 - **WHEN** `NER` has no meat, poultry, fish or seafood
@@ -115,7 +127,7 @@ The pipeline SHALL set `diet_tags` as a list that can contain "vegetarian", "veg
 - **THEN** `diet_tags` doesn't contain "vegetarian" or "vegan"
  
 ### Requirement: Sample and save
-The pipeline SHALL take a sample of `--sample-size` recipes (default 30000) with a fixed seed: two thirds (rounded up) from recipes with a known cuisine and the rest from "other". If either group runs short, the other one fills the gap, and the report says so.
+It SHALL save the result to `data/recipes_clean.parquet` with the columns `id`, `title`, `ingredients`, `directions`, `ner`, `link`, `total_time_min`, `time_is_estimated`, `carb_level`, `cuisine`, `diet_tags`.
  
 #### Scenario: Same result every run
 - **WHEN** the pipeline runs twice on the same input with the same seed
@@ -137,3 +149,10 @@ The pipeline SHALL take a sample of `--sample-size` recipes (default 30000) with
 - **WHEN** the pipeline finishes
 - **THEN** it prints row counts after each step and the counts per `carb_level`, `cuisine` and `time_is_estimated`
  
+ #### Scenario: NER misses something
+- **WHEN** `NER` has no dairy but the ingredients say "1/2 c. butter"
+- **THEN** `diet_tags` doesn't contain "vegan"
+
+#### Scenario: Flour only in the ingredients text
+- **WHEN** the ingredients say "2 c. flour" (not rice, almond, coconut or corn flour)
+- **THEN** `diet_tags` doesn't contain "gluten_free"
