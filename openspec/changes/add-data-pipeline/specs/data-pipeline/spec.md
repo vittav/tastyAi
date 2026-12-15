@@ -57,37 +57,37 @@ The pipeline SHALL set `total_time_min` by adding up the time mentions found in 
 - **WHEN** the directions have no time mention
 - **THEN** `total_time_min` is 30 and `time_is_estimated` is true
  
-#### Scenario: Unrealistic totals are capped
-- **WHEN** the sum is over 1440 minutes
-- **THEN** `total_time_min` is 1440
-
 #### Scenario: Times written as words
 - **WHEN** the directions say "an hour", "three hours" or "half an hour"
 - **THEN** they count as 60, 180 and 30 minutes
-
+ 
 #### Scenario: Repeated actions don't add up
 - **WHEN** the directions say "stir every 5 minutes"
 - **THEN** that mention isn't counted
-
+ 
 #### Scenario: Overnight counts once
 - **WHEN** "overnight" appears more than once
 - **THEN** 480 minutes are added only once
  
+#### Scenario: Unrealistic totals are capped
+- **WHEN** the sum is over 1440 minutes
+- **THEN** `total_time_min` is 1440
+ 
 ### Requirement: Classify carb level
 The pipeline SHALL set `carb_level` to "low", "medium" or "high" by counting how many `NER` items are high-carb. An item counts when its last word, in singular form, is in the high-carb list (pasta, spaghetti, noodle, macaroni, flour, sugar, rice, potato, bread, tortilla, crust, cereal, syrup, honey, oat and similar). Matching on the last word avoids things like "sugar snap peas" or "rice vinegar".
-
+ 
 #### Scenario: No high-carb ingredients
 - **WHEN** no `NER` item counts as high-carb
 - **THEN** `carb_level` is "low"
-
+ 
 #### Scenario: One high-carb ingredient
 - **WHEN** exactly one `NER` item counts
 - **THEN** `carb_level` is "medium"
-
+ 
 #### Scenario: Two or more
 - **WHEN** two or more `NER` items count
 - **THEN** `carb_level` is "high"
-
+ 
 #### Scenario: Main word decides
 - **WHEN** `NER` has "brown sugar", "flour tortillas", "sugar snap peas" and "rice vinegar"
 - **THEN** only "brown sugar" and "flour tortillas" count, so `carb_level` is "high"
@@ -108,26 +108,34 @@ The pipeline SHALL set `cuisine` to one of "italian", "mexican", "asian", "india
 - **THEN** the one whose keyword appears in the title wins, and if still tied it's "other"
  
 ### Requirement: Tag diets
-based on the items in `NER` and the ingredients text, since NER is often incomplete. Gelatin, lard and suet count as meat.
+The pipeline SHALL set `diet_tags` as a list that can contain "vegetarian", "vegan" and "gluten_free", based on the items in `NER` and the ingredients text, since NER is often incomplete. Gelatin, lard and suet count as meat.
  
 #### Scenario: Vegetarian
-- **WHEN** `NER` has no meat, poultry, fish or seafood
+- **WHEN** neither `NER` nor the ingredients mention meat, poultry, fish or seafood
 - **THEN** `diet_tags` contains "vegetarian"
  
 #### Scenario: Vegan
-- **WHEN** the recipe is vegetarian and `NER` also has no dairy, eggs or honey
+- **WHEN** the recipe is vegetarian and neither `NER` nor the ingredients mention dairy, eggs or honey
 - **THEN** `diet_tags` contains "vegan" too
  
 #### Scenario: Gluten free
-- **WHEN** `NER` has no wheat flour, bread, pasta, breadcrumbs, crackers or beer
+- **WHEN** neither `NER` nor the ingredients mention wheat flour, bread, pasta, breadcrumbs, crackers or beer
 - **THEN** `diet_tags` contains "gluten_free"
  
 #### Scenario: Meat dish
 - **WHEN** `NER` has chicken
 - **THEN** `diet_tags` doesn't contain "vegetarian" or "vegan"
  
+#### Scenario: NER misses something
+- **WHEN** `NER` has no dairy but the ingredients say "1/2 c. butter"
+- **THEN** `diet_tags` doesn't contain "vegan"
+ 
+#### Scenario: Flour only in the ingredients text
+- **WHEN** the ingredients say "2 c. flour" (not rice, almond, coconut or corn flour)
+- **THEN** `diet_tags` doesn't contain "gluten_free"
+ 
 ### Requirement: Sample and save
-It SHALL save the result to `data/recipes_clean.parquet` with the columns `id`, `title`, `ingredients`, `directions`, `ner`, `link`, `total_time_min`, `time_is_estimated`, `carb_level`, `cuisine`, `diet_tags`.
+The pipeline SHALL take a sample of `--sample-size` recipes (default 30000) with a fixed seed: two thirds (rounded up) from recipes with a known cuisine and the rest from "other". If either group runs short, the other one fills the gap, and the report says so. It SHALL save the result to `data/recipes_clean.parquet` with the columns `id`, `title`, `ingredients`, `directions`, `ner`, `link`, `total_time_min`, `time_is_estimated`, `carb_level`, `cuisine`, `diet_tags`.
  
 #### Scenario: Same result every run
 - **WHEN** the pipeline runs twice on the same input with the same seed
@@ -136,7 +144,7 @@ It SHALL save the result to `data/recipes_clean.parquet` with the columns `id`, 
 #### Scenario: Two thirds known cuisines
 - **WHEN** both groups have enough recipes
 - **THEN** exactly ⌈2n/3⌉ recipes have a known cuisine and the rest are "other"
-
+ 
 #### Scenario: One group runs short
 - **WHEN** there aren't enough known-cuisine recipes
 - **THEN** the rest is filled with "other" and the report says how many were topped up
@@ -149,10 +157,3 @@ It SHALL save the result to `data/recipes_clean.parquet` with the columns `id`, 
 - **WHEN** the pipeline finishes
 - **THEN** it prints row counts after each step and the counts per `carb_level`, `cuisine` and `time_is_estimated`
  
- #### Scenario: NER misses something
-- **WHEN** `NER` has no dairy but the ingredients say "1/2 c. butter"
-- **THEN** `diet_tags` doesn't contain "vegan"
-
-#### Scenario: Flour only in the ingredients text
-- **WHEN** the ingredients say "2 c. flour" (not rice, almond, coconut or corn flour)
-- **THEN** `diet_tags` doesn't contain "gluten_free"
