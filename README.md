@@ -55,6 +55,13 @@ Newest on top. Whenever something doesn't work like planned it goes here, and if
 
 | Date | Type | What happened | What I did |
 |---|---|---|---|
+| 2026-12-15 | Issue | Hand check of 20 rows: `NER` is often incomplete or garbled ("All-purpose", "¼", "stack" for Ritz crackers; a pie whose only `NER` item is the crust). Diet tags only look at `NER`, so they're too optimistic: about 4% of `gluten_free` recipes have "flour" in their ingredients, and about 4% of `vegan` ones have butter/milk/cheese/eggs | Logged for now. Possible follow-up spec change: check the `ingredients` text too |
+| 2026-12-15 | Issue | Times written as words ("three hours", "an hour") aren't counted, so some times are too low. Repeated mentions ("stir every 5 minutes") are added up as if they were separate steps | Logged; the rule does what the spec says. p50 is 30 min, p90 is 240 min (slow cooker / overnight) |
+| 2026-12-15 | Issue | Dedupe by title drops a lot: 1.46M → 788k (e.g. thousands of "Chocolate Chip Cookies") | Expected; we only need 30k |
+| 2026-12-15 | Decision | Gelatin, Jell-O, lard and suet: are they meat? | Treated as non-vegetarian |
+| 2026-12-15 | Decision | "Overnight" mentioned twice in one recipe | Adds 480 min once per recipe |
+| 2026-12-15 | Decision | The HF repo only has a 2.3 GB CSV | Use HF's auto-converted Parquet (`refs/convert/parquet`, 5 files, ~1 GB), read only the needed columns and filter `source == "Gathered"` while scanning. `Unnamed: 0` is the original row index → `id`. Full run: ~5 min first time, ~2 min cached, ~4.5 GB peak RAM |
+| 2026-12-15 | Decision | Dedupe vs. thin filter order | Dedupe last, so a valid later copy survives when the first copy is too thin |
 | 2026-12-15 | Issue | Carb rule matched any word, so "sugar snap peas" counted as sugar | Match on the last word of each ingredient instead |
 | 2026-12-15 | Issue | Sampling rule said "up to" and "at least" two thirds at the same time | Exactly two thirds, and if one group runs short the other fills the gap |
 | 2026-12-15 | Decision | NER almost always says just "flour", and things like "peanut butter" look like dairy | Plain "flour" counts as wheat for gluten free; a few exceptions in the diet rules |
