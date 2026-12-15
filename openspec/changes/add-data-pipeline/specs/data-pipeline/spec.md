@@ -62,23 +62,23 @@ The pipeline SHALL set `total_time_min` by adding up the time mentions found in 
 - **THEN** `total_time_min` is 1440
  
 ### Requirement: Classify carb level
-The pipeline SHALL set `carb_level` to "low", "medium" or "high" by counting how many items in `NER` match a list of high-carb ingredients (pasta, noodles, flour, sugar, rice, potato, bread, tortilla, crust, cereal, corn syrup, honey and similar).
- 
+The pipeline SHALL set `carb_level` to "low", "medium" or "high" by counting how many `NER` items are high-carb. An item counts when its last word, in singular form, is in the high-carb list (pasta, spaghetti, noodle, macaroni, flour, sugar, rice, potato, bread, tortilla, crust, cereal, syrup, honey, oat and similar). Matching on the last word avoids things like "sugar snap peas" or "rice vinegar".
+
 #### Scenario: No high-carb ingredients
-- **WHEN** no `NER` item matches the high-carb list
+- **WHEN** no `NER` item counts as high-carb
 - **THEN** `carb_level` is "low"
- 
+
 #### Scenario: One high-carb ingredient
-- **WHEN** exactly one `NER` item matches
+- **WHEN** exactly one `NER` item counts
 - **THEN** `carb_level` is "medium"
- 
+
 #### Scenario: Two or more
-- **WHEN** two or more `NER` items match
+- **WHEN** two or more `NER` items count
 - **THEN** `carb_level` is "high"
- 
-#### Scenario: Matching is by word, not substring
-- **WHEN** `NER` contains "sugar snap peas"
-- **THEN** it doesn't count as sugar
+
+#### Scenario: Main word decides
+- **WHEN** `NER` has "brown sugar", "flour tortillas", "sugar snap peas" and "rice vinegar"
+- **THEN** only "brown sugar" and "flour tortillas" count, so `carb_level` is "high"
  
 ### Requirement: Tag cuisine
 The pipeline SHALL set `cuisine` to one of "italian", "mexican", "asian", "indian", "french", "mediterranean", "american" or "other", using keyword lists. Keywords in the title count 2 points and keywords in `NER` count 1 point. The cuisine with the most points wins if it has at least 2 points; otherwise it's "other".
@@ -115,15 +115,19 @@ The pipeline SHALL set `diet_tags` as a list that can contain "vegetarian", "veg
 - **THEN** `diet_tags` doesn't contain "vegetarian" or "vegan"
  
 ### Requirement: Sample and save
-The pipeline SHALL take a sample of `--sample-size` recipes (default 30000) with a fixed seed, filling up to two thirds of it with recipes that have a known cuisine and the rest with "other". It SHALL save the result to `data/recipes_clean.parquet` with the columns `id`, `title`, `ingredients`, `directions`, `ner`, `link`, `total_time_min`, `time_is_estimated`, `carb_level`, `cuisine`, `diet_tags`.
+The pipeline SHALL take a sample of `--sample-size` recipes (default 30000) with a fixed seed: two thirds (rounded up) from recipes with a known cuisine and the rest from "other". If either group runs short, the other one fills the gap, and the report says so.
  
 #### Scenario: Same result every run
 - **WHEN** the pipeline runs twice on the same input with the same seed
 - **THEN** both outputs have exactly the same ids
  
-#### Scenario: Known cuisines are favored
-- **WHEN** there are enough known-cuisine recipes
-- **THEN** at least two thirds of the sample have a cuisine other than "other"
+#### Scenario: Two thirds known cuisines
+- **WHEN** both groups have enough recipes
+- **THEN** exactly ⌈2n/3⌉ recipes have a known cuisine and the rest are "other"
+
+#### Scenario: One group runs short
+- **WHEN** there aren't enough known-cuisine recipes
+- **THEN** the rest is filled with "other" and the report says how many were topped up
  
 #### Scenario: Fewer recipes than the sample size
 - **WHEN** fewer recipes survive cleaning than the sample size

@@ -55,6 +55,9 @@ Newest on top. Whenever something doesn't work like planned it goes here, and if
 
 | Date | Type | What happened | What I did |
 |---|---|---|---|
+| 2026-12-15 | Issue | Carb rule matched any word, so "sugar snap peas" counted as sugar | Match on the last word of each ingredient instead |
+| 2026-12-15 | Issue | Sampling rule said "up to" and "at least" two thirds at the same time | Exactly two thirds, and if one group runs short the other fills the gap |
+| 2026-12-15 | Decision | NER almost always says just "flour", and things like "peanut butter" look like dairy | Plain "flour" counts as wheat for gluten free; a few exceptions in the diet rules |
 | 2026-12-15 | Decision | The dataset has no time, nutrition or cuisine | Derive them with rules in the pipeline. Nutrition is estimated by the LLM only for the final recipe |
 | 2026-12-15 | Decision | Embeddings cost money and queries come in any language | Local multilingual model with fastembed, only ~30k recipes |
 | 2026-12-15 | Decision | Where MCP makes sense | Recipe DB behind MCP. Image generation is just a tool |
