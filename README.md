@@ -68,6 +68,7 @@ Newest on top. Whenever something doesn't work like planned it goes here, and if
 | 2026-12-15 | Decision | The dataset has no time, nutrition or cuisine | Derive them with rules in the pipeline. Nutrition is estimated by the LLM only for the final recipe |
 | 2026-12-15 | Decision | Embeddings cost money and queries come in any language | Local multilingual model with fastembed, only ~30k recipes |
 | 2026-12-15 | Decision | Where MCP makes sense | Recipe DB behind MCP. Image generation is just a tool |
+| 2026-12-15 | Finding | First real run: 1.64M "Gathered" recipes, 1.46M after dropping thin ones, only 788k after removing duplicate titles. Almost half were duplicates | Kept the first copy of each title. Final sample is 30k (20k known cuisine, 10k "other") |
 
 ## Repo layout
 
