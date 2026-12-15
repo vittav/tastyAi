@@ -1,0 +1,21 @@
+schema: spec-driven
+
+context: |
+  Read openspec/project.md first, it has the full context.
+  Python 3.12 + uv, LangGraph, FastMCP, Qdrant.
+  Recipes only go through the MCP server, never straight to Qdrant.
+  Only two agents: orchestrator and recipe search. The rest are functions or single LLM calls.
+  Small OpenRouter budget, so cheap models and no LLM calls in the data pipeline.
+
+rules:
+  proposal:
+    - Say what's out of scope
+  tasks:
+    - Tests first, then implementation
+
+operations:
+  apply:
+    guidance:
+      - Write the tests from the scenarios first and run them
+      - Don't touch the spec while implementing. If it looks wrong, stop and ask me
+      - If something doesn't work like the spec says, log it in the README
