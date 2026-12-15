@@ -1,0 +1,135 @@
+## ADDED Requirements
+ 
+### Requirement: Load the raw dataset
+The pipeline SHALL download RecipeNLG (`Mahimas/recipenlg`) from Hugging Face, cache it under `data/raw/`, read only the columns it needs and keep only rows where `source` is "Gathered". It SHALL NOT load the full dataset into memory with all columns.
+ 
+#### Scenario: Only Gathered recipes are kept
+- **WHEN** the raw data has rows with source "Gathered" and "Recipes1M"
+- **THEN** only the "Gathered" rows go on to cleaning
+ 
+#### Scenario: Cached download
+- **WHEN** the dataset is already in `data/raw/`
+- **THEN** the pipeline uses the cached copy and doesn't download it again
+ 
+### Requirement: Clean the recipes
+The pipeline SHALL parse `ingredients`, `directions` and `NER` from their stringified list form into real lists, and SHALL drop recipes that are broken or too thin to be useful.
+ 
+#### Scenario: Stringified lists are parsed
+- **WHEN** `ingredients` is the string `["1 c. sugar", "2 eggs"]`
+- **THEN** it becomes the list `["1 c. sugar", "2 eggs"]`
+ 
+#### Scenario: Unparseable rows are dropped
+- **WHEN** a list column can't be parsed
+- **THEN** the recipe is dropped
+ 
+#### Scenario: Thin recipes are dropped
+- **WHEN** a recipe has fewer than 3 ingredients, fewer than 2 direction steps, or more than 30 ingredients
+- **THEN** it is dropped
+ 
+#### Scenario: Duplicate titles
+- **WHEN** two recipes have the same title ignoring case and extra spaces
+- **THEN** only the first one is kept
+ 
+#### Scenario: Stable id
+- **WHEN** a recipe survives cleaning
+- **THEN** it gets an `id` based on its original row index, so the same recipe always has the same id
+ 
+### Requirement: Estimate cooking time
+The pipeline SHALL set `total_time_min` by adding up the time mentions found in the directions, and SHALL set `time_is_estimated` to true when it had to fall back to a default.
+ 
+#### Scenario: Minutes and hours are added up
+- **WHEN** the directions say "bake 1 hour" and later "let rest 15 minutes"
+- **THEN** `total_time_min` is 75 and `time_is_estimated` is false
+ 
+#### Scenario: Ranges use the upper bound
+- **WHEN** the directions say "bake 25 to 30 minutes" or "simmer 1-2 hours"
+- **THEN** 30 minutes and 120 minutes are used
+ 
+#### Scenario: Fractions and abbreviations
+- **WHEN** the directions say "1 1/2 hours", "1/2 hr" or "10 mins"
+- **THEN** they count as 90, 30 and 10 minutes
+ 
+#### Scenario: Overnight
+- **WHEN** the directions mention "overnight"
+- **THEN** 480 minutes are added for it
+ 
+#### Scenario: No time mentioned
+- **WHEN** the directions have no time mention
+- **THEN** `total_time_min` is 30 and `time_is_estimated` is true
+ 
+#### Scenario: Unrealistic totals are capped
+- **WHEN** the sum is over 1440 minutes
+- **THEN** `total_time_min` is 1440
+ 
+### Requirement: Classify carb level
+The pipeline SHALL set `carb_level` to "low", "medium" or "high" by counting how many items in `NER` match a list of high-carb ingredients (pasta, noodles, flour, sugar, rice, potato, bread, tortilla, crust, cereal, corn syrup, honey and similar).
+ 
+#### Scenario: No high-carb ingredients
+- **WHEN** no `NER` item matches the high-carb list
+- **THEN** `carb_level` is "low"
+ 
+#### Scenario: One high-carb ingredient
+- **WHEN** exactly one `NER` item matches
+- **THEN** `carb_level` is "medium"
+ 
+#### Scenario: Two or more
+- **WHEN** two or more `NER` items match
+- **THEN** `carb_level` is "high"
+ 
+#### Scenario: Matching is by word, not substring
+- **WHEN** `NER` contains "sugar snap peas"
+- **THEN** it doesn't count as sugar
+ 
+### Requirement: Tag cuisine
+The pipeline SHALL set `cuisine` to one of "italian", "mexican", "asian", "indian", "french", "mediterranean", "american" or "other", using keyword lists. Keywords in the title count 2 points and keywords in `NER` count 1 point. The cuisine with the most points wins if it has at least 2 points; otherwise it's "other".
+ 
+#### Scenario: Clear Italian recipe
+- **WHEN** the title is "Chicken Cacciatore" and `NER` has parmesan, basil and oregano
+- **THEN** `cuisine` is "italian"
+ 
+#### Scenario: Not enough signal
+- **WHEN** a recipe has only one weak keyword in `NER` (like "garlic")
+- **THEN** `cuisine` is "other"
+ 
+#### Scenario: Tie
+- **WHEN** two cuisines have the same top score
+- **THEN** the one whose keyword appears in the title wins, and if still tied it's "other"
+ 
+### Requirement: Tag diets
+The pipeline SHALL set `diet_tags` as a list that can contain "vegetarian", "vegan" and "gluten_free", based on the items in `NER`.
+ 
+#### Scenario: Vegetarian
+- **WHEN** `NER` has no meat, poultry, fish or seafood
+- **THEN** `diet_tags` contains "vegetarian"
+ 
+#### Scenario: Vegan
+- **WHEN** the recipe is vegetarian and `NER` also has no dairy, eggs or honey
+- **THEN** `diet_tags` contains "vegan" too
+ 
+#### Scenario: Gluten free
+- **WHEN** `NER` has no wheat flour, bread, pasta, breadcrumbs, crackers or beer
+- **THEN** `diet_tags` contains "gluten_free"
+ 
+#### Scenario: Meat dish
+- **WHEN** `NER` has chicken
+- **THEN** `diet_tags` doesn't contain "vegetarian" or "vegan"
+ 
+### Requirement: Sample and save
+The pipeline SHALL take a sample of `--sample-size` recipes (default 30000) with a fixed seed, filling up to two thirds of it with recipes that have a known cuisine and the rest with "other". It SHALL save the result to `data/recipes_clean.parquet` with the columns `id`, `title`, `ingredients`, `directions`, `ner`, `link`, `total_time_min`, `time_is_estimated`, `carb_level`, `cuisine`, `diet_tags`.
+ 
+#### Scenario: Same result every run
+- **WHEN** the pipeline runs twice on the same input with the same seed
+- **THEN** both outputs have exactly the same ids
+ 
+#### Scenario: Known cuisines are favored
+- **WHEN** there are enough known-cuisine recipes
+- **THEN** at least two thirds of the sample have a cuisine other than "other"
+ 
+#### Scenario: Fewer recipes than the sample size
+- **WHEN** fewer recipes survive cleaning than the sample size
+- **THEN** all of them are kept and the pipeline says so in its report
+ 
+#### Scenario: Report
+- **WHEN** the pipeline finishes
+- **THEN** it prints row counts after each step and the counts per `carb_level`, `cuisine` and `time_is_estimated`
+ 
