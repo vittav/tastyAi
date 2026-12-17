@@ -7,9 +7,12 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "fastembed>=0.10.0",
     "huggingface-hub>=2.7.0",
     "pandas>=3.1.2",
     "pyarrow>=26.0.1",
+    "pydantic>=2.14.4",
+    "qdrant-client>=1.20.1",
 ]
 
 [build-system]
@@ -24,6 +27,13 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    # In-memory Qdrant (unit tests) ignores payload indexes; they're checked on the real server.
+    "ignore:Payload indexes have no effect in the local Qdrant:UserWarning",
+]
+markers = [
+    "integration: needs the real embedding model (downloaded on first run) or a running Qdrant; skip with -m 'not integration'",
+]
 
 [tool.ruff]
 line-length = 100
