@@ -28,9 +28,9 @@
 - [x] 4.3 Look at ~20 random rows by hand and note anything weird in the README log
  
 ## 5. Fixes after the first real run
-- [ ] 5.1 Tests for the new scenarios: times as words, "every N minutes", overnight once, diet tags from the ingredients text
-- [ ] 5.2 Update the time rule
-- [ ] 5.3 Update the diet rules to read the ingredients text too
-- [ ] 5.4 Re-run the pipeline and compare the report with the first run
-- [ ] 5.5 Check the gluten-free and vegan error rates again and log the result in the README
+- [x] 5.1 Tests for the new scenarios: times as words, "every N minutes", overnight once, diet tags from the ingredients text
+- [x] 5.2 Update the time rule
+- [x] 5.3 Update the diet rules to read the ingredients text too
+- [x] 5.4 Re-run the pipeline and compare the report with the first run
+- [x] 5.5 Check the gluten-free and vegan error rates again and log the result in the README
  

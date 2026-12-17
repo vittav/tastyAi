@@ -39,8 +39,55 @@ def test_overnight_adds_480() -> None:
     assert estimate_time(["Refrigerate overnight.", "Bake 30 minutes."]) == (510, False)
 
 
-def test_overnight_counts_once_per_recipe() -> None:
-    assert estimate_time(["Marinate overnight.", "Chill overnight."]) == (480, False)
+def test_overnight_counts_once() -> None:
+    assert estimate_time(["Marinate overnight.", "Chill overnight.", "Overnight is best."]) == (
+        480,
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "minutes"),
+    [
+        ("Bake for an hour.", 60),
+        ("Simmer three hours.", 180),
+        ("Let rise half an hour.", 30),
+        ("Let rise a half hour.", 30),
+        ("Cook a minute more.", 1),
+        ("Chill two to three hours.", 180),
+        ("Bake forty-five minutes.", 45),
+        ("Roast one and a half hours.", 90),
+        ("Bake an hour and a half.", 90),
+        ("Cook Ten Minutes.", 10),
+    ],
+)
+def test_times_written_as_words(text: str, minutes: int) -> None:
+    assert estimate_time([text]) == (minutes, False)
+
+
+def test_words_and_digits_add_up() -> None:
+    assert estimate_time(["Bake an hour.", "Rest ten minutes.", "Chill 1/2 hr."]) == (100, False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Stir every 5 minutes.",
+        "Baste every 10 to 15 minutes.",
+        "Turn every two hours.",
+        "Stir EVERY   5 minutes.",
+    ],
+)
+def test_repeated_actions_dont_add_up(text: str) -> None:
+    assert estimate_time([text]) == (30, True)
+
+
+def test_every_skips_only_that_mention() -> None:
+    assert estimate_time(["Simmer 1 hour, stirring every 10 minutes."]) == (60, False)
+
+
+def test_words_that_are_not_times_are_ignored() -> None:
+    assert estimate_time(["Add one egg.", "Use a 9-inch pan.", "Wait a few minutes."]) == (30, True)
 
 
 def test_no_time_mentioned_uses_default() -> None:

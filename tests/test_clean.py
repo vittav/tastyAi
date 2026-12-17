@@ -2,7 +2,7 @@
 
 from conftest import raw_row
 
-from tastyai.data.clean import clean_recipes, dedupe_titles, drop_thin, parse_list, parse_lists
+from tastyai.data.clean import clean_recipes, dedupe_titles, parse_list, parse_lists
 
 
 def test_stringified_lists_are_parsed() -> None:
@@ -44,19 +44,21 @@ def test_unparseable_rows_are_dropped(make_raw) -> None:
 
 def test_thin_recipes_are_dropped(make_raw) -> None:
     three = ["a", "b", "c"]
-    df = parse_lists(
-        make_raw(
-            [
-                raw_row(0, ingredients=three, directions=["one", "two"]),
-                raw_row(1, ingredients=["a", "b"], directions=["one", "two"]),
-                raw_row(2, ingredients=three, directions=["only one"]),
-                raw_row(3, ingredients=[f"i{n}" for n in range(31)], directions=["one", "two"]),
-                raw_row(4, ingredients=[f"i{n}" for n in range(30)], directions=["one", "two"]),
-            ]
-        )
+    two_steps = ["one", "two"]
+    df = make_raw(
+        [
+            raw_row(0, title="R0", ingredients=three, directions=two_steps),
+            raw_row(1, title="R1", ingredients=["a", "b"], directions=two_steps),
+            raw_row(2, title="R2", ingredients=three, directions=["only one"]),
+            raw_row(3, title="R3", ingredients=[f"i{n}" for n in range(31)], directions=two_steps),
+            raw_row(4, title="R4", ingredients=[f"i{n}" for n in range(30)], directions=two_steps),
+            raw_row(5, title="R5", ingredients=["a", "b", "c", "  "], directions=["one", ""]),
+        ]
     )
 
-    assert drop_thin(df)["row_index"].tolist() == [0, 4]
+    cleaned, _ = clean_recipes(df)
+
+    assert cleaned["id"].tolist() == [0, 4]
 
 
 def test_duplicate_titles_keep_the_first(make_raw) -> None:
