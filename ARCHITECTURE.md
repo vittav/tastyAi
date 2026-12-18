@@ -65,6 +65,18 @@ Why this is efficient: saving the state every turn is cheap (a local SQLite writ
 
 Search started as pure vector search with filters. Testing the demo showed that wasn't enough: the embedding model doesn't know some dish names. "filet mignon" returned jelly, honey and brownies, even though the sample has 6 filet mignon recipes. So the store now does hybrid search: a full-text index on titles (added to the existing Qdrant collection, no re-embedding) finds recipes whose title has the query's main words, those come first, and the semantic results fill the rest. Both go through the same filters. The search agent searches with the dish name alone when the request names one, so the title match can find it.
 
+## The web app and its API
+
+The first interface was a Gradio chat. It worked, but it looked like nothing and couldn't show what the product does: options you act on, side-by-side comparisons, a recipe card worth looking at. So the orchestrator got a small FastAPI server, and the interface became a single page built from a design I worked on separately ("The Sunlit Test Kitchen", a warm food-magazine look, since TastyAI started as a recipe magazine).
+
+- **The API returns structured data, not just text.** Each turn returns the reply plus whatever it produced: options, a comparison, details, the recipe card with its image, what the profile applied, and the turn's metrics (intent, latency, tokens, cost, trace link). The page never parses text.
+- **One session per chat thread on the server,** each with its own MCP connection, closed after 30 idle minutes, saving the profile.
+- **The page's buttons send real chat messages** ("Compara las opciones 1 y 2"), so the conversation stays the single source of truth and every click shows up in the traces.
+- **Names live in the browser.** The app opens on a name screen; names are saved in local storage, each one resumes its last chat, and the server keeps the profile behind each name.
+- **Each reply has a trace link** that shows the turn's intent, latency, tokens and cost, with a link to Langfuse.
+
+The same design phase added three features: 3 options and "show me more", search by the ingredients you have (ranked by how many each recipe uses, showing what's used and what's missing), and comparisons by what matters, with nutrition only when asked.
+
 ## Why MCP for the recipes, and not for the image
 
 The recipe database sits behind an MCP server with three tools: `search_recipes`, `get_recipe` and `compare_recipes`.
@@ -184,3 +196,7 @@ Fixes: a running food request in the state that every search uses, a cuisine onl
 **Prompt changes caused regressions, and the tests caught them.** Making the understand prompt longer for these fixes made the model drop a remembered vegetarian diet in up to 12 of 12 runs, where the old prompt had 0. The memory integration test failed, and a direct rule ("a constraint is removed only when this message says so") brought it back to 0 of 12. The first fix used the test's own sentence as the example, which would have overfit, so it was swapped for a neutral one. Two other prompt lines made the search agent accept misfits for "vegan beef tartare" in up to 5 of 6 runs. After rewording it's 1 of 6, a known flaky case. Every prompt change gets measured over several runs now, not one.
 
 **Values outside the allowed lists crashed turns.** "Gosto de coisas com carne" sometimes came back as `diet: "meat"`, which failed validation and killed the whole turn. Unknown values now count as no constraint.
+
+**The app's cost and Langfuse's didn't agree.** One turn cost $0.00098 by my count and $0.00041 in Langfuse. The difference was OpenAI's prompt caching: Langfuse charged nothing for cached input, my code charged it at full price. Both now use the cached-input price, and they match to the token.
+
+**Every turn of a chat had the same trace.** Each chat's session task inherited the tracing context of the request that created it, so all its turns landed in one Langfuse trace. Session tasks now start with an empty context.
