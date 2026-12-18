@@ -50,7 +50,16 @@ This keeps the loop flexible where judgment helps, and predictable where a mista
 
 ## Where the conversation lives (memory)
 
-TODO after `add-orchestrator` and `add-memory`. Plan: the orchestrator owns the state (language, constraints, current options, chosen recipe), saved per conversation by the LangGraph checkpointer. At the end of a session, lasting preferences are summarized into a per-user store and loaded next time.
+The orchestrator is the only place that keeps conversation state: the messages, the language, the current constraints, the options shown and the chosen recipe. Every other piece gets what it needs as input and returns a result, so it can be tested on its own and nothing gets out of sync.
+
+Memory has two layers:
+
+- **Per conversation:** the LangGraph SQLite checkpointer saves the state after every turn, keyed by a thread id. A chat survives a restart: I killed the terminal chat mid-conversation, resumed it, and "compare the first with the second" still knew which options it meant.
+- **Per user:** a small profile (diet, carb preference, prefers quick meals, liked cuisines, last 10 choices) in a LangGraph SQLite store. It's updated once at the end of a chat, with one cheap LLM call (about $0.000075) that only keeps what the user said or chose, never guesses. Code merges it into the profile, and the chosen recipes come from the state, not the LLM.
+
+At the start of the next chat, the saved diet and carb preference become default filters, and the first reply says what was remembered ("Recuerdo que eres vegetariano"), so the user can change it. The user can also drop a remembered filter for one chat, or type `/forget`.
+
+Why this is efficient: saving the state every turn is cheap (a local SQLite write), and only a few fields carry over between chats instead of whole conversations. One-off wishes ("a quick dinner tonight") are not saved as habits.
 
 ## Why MCP for the recipes, and not for the image
 
@@ -75,15 +84,45 @@ Only a 30k sample is embedded (two thirds with a known cuisine), using a local m
 
 ## Models and technologies
 
-TODO: final model names once the agents are built.
-
 - Python 3.12, uv, pytest, ruff
 - LangGraph for the agents
 - FastMCP for the recipe server
 - Qdrant for vector search with filters
 - fastembed with `paraphrase-multilingual-MiniLM-L12-v2` for embeddings
-- OpenRouter for LLM and image calls
-- Langfuse for traces and evals
+- OpenRouter for every model call:
+  - `openai/gpt-4o-mini` for the search agent, understanding messages, replies, recipe cards, carb labels, profile updates and the eval judge
+  - `google/gemini-3.1-flash-lite-image` for dish images
+- langdetect for language detection (limited to 6 languages)
+- Gradio for the web chat
+- Langfuse (self-hosted with Docker) for traces and eval scores
+- GitHub Actions for CI
+
+## Observability and evals
+
+Every chat turn is one Langfuse trace, grouped by chat (session) and user and tagged with the language. Inside it are the LLM calls, the search agent's loop and tool calls, the comparison, the recipe card, the image and the profile update, each with tokens, cost and latency. The image call doesn't go through LangChain, so its cost is taken from the OpenRouter response and added to its span by hand. The web chat links each reply to its trace.
+
+The eval suite runs 8 scripted conversations (the brief's Spanish one, Portuguese, English, comparison, "less carbs", vegetarian, off-topic, nothing fits), each twice, because the model isn't fully repeatable. A check only passes if it passes on both runs.
+
+- **Deterministic checks in code:** reply language, constraints respected, real recipe ids, no repeated options on refine, comparison without a new search, same number of ingredients and steps in the recipe card, and limits of 20 s and $0.01 per turn.
+- **LLM judge:** scores relevance, faithfulness to the tool results and follow-up handling from 1 to 5. A case passes with averages of 4 or more.
+
+The suite prints a table, sends scores to Langfuse and exits with code 1 on any failure, so it works as a CI gate. GitHub Actions runs the unit tests on every push (no keys needed) and the eval suite on demand, against a small committed set of 300 recipes so it doesn't need my local Qdrant. A full local run costs about $0.02 once images are cached.
+
+## Cost
+
+The whole build stayed far inside the budget. Typical costs:
+
+| What | Cost |
+|---|---|
+| Labeling 30k recipes with carbs, once | $0.84 |
+| A search turn | about $0.0003-0.0006 |
+| A 5-turn chat without an image | about $0.002 |
+| A dish image, first time | about $0.034-0.045 |
+| Same image again | $0 (cached by recipe id) |
+| Profile update at the end of a chat | about $0.000075 |
+| Full eval suite, images cached | about $0.02 |
+
+The image is almost all of the cost of a conversation, which is why images are cached by recipe id.
 
 ## Methodology
 
@@ -117,4 +156,14 @@ Spec-driven with OpenSpec. Every change starts as a proposal and a spec with WHE
 
 **Spec editing by copy-paste.** Pasting into the middle of spec files broke them a couple of times (lost sentences, leading spaces that hid a scenario). `openspec validate --strict` caught it, and Claude Code refusing to touch the spec meant the mistakes surfaced instead of being silently patched.
 
-TODO: challenges from the agents, memory, observability and evals.
+**Language detection on short messages is unreliable.** "ok" was detected as Slovak, "I'd like a quick Mexican dinner" as Catalan, and a 4-word Portuguese question as Spanish at 100%. The fix kept detection as a plain function but added guard rules: only 6 supported languages, an unsure first message is provisional (English until the next longer message), and switching needs 6+ words or two messages in a row.
+
+**A data column silently disappeared.** The same model was used for the Qdrant payload and for what `get_recipe` returns, and it had no field for the new carb grams. Reloading Qdrant dropped the column without any error. It only came up when the recipe card spec needed the grams.
+
+**Relative requests need code, not just the model.** "Something quicker than the Cacciatore" is turned into a real filter by code: a time just under that recipe's, excluding the options already shown. The model only says which option the user meant and that they want less time.
+
+**The first eval failure was the judge, not the system.** The off-topic case failed on relevance, because the judge scored "did it answer the weather question?" while the system is supposed to steer back to food. I fixed the judge's rubric, logged both runs, and checked that the judge still catches an invented time limit, so the fix didn't make it lenient.
+
+**Langfuse showed $0 for LLM calls.** It had no price for OpenRouter's model name, so traces had tokens but no cost. The app now registers the price in Langfuse at startup.
+
+**Shared HTTP clients and event loops.** langchain-openai shares one HTTP client per process, tied to the first event loop it runs on, which made tests fail with "Event loop is closed". Each model now gets its own client. The web chat runs each browser tab in its own background task, because the MCP connection has to be opened and closed in the same task.
