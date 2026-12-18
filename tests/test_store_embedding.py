@@ -2,6 +2,7 @@
 
 import pytest
 from conftest import STORE_RECIPES, store_recipe
+
 from tastyai.store.embedding import EMBEDDING_DIM, MODEL_NAME, FastEmbedder, embedding_text
 from tastyai.store.models import Recipe
 
@@ -55,3 +56,53 @@ def test_multilingual_match(memory_client) -> None:
 
     assert [r.title for r in results][0] == "Chicken Cacciatore"
     assert len(embedder.embed(["hola"])[0]) == EMBEDDING_DIM
+
+
+class _FakeTextEmbedding:
+    """Stands in for fastembed.TextEmbedding; records how it was created."""
+
+    calls: list[dict] = []
+    cached = True
+
+    def __init__(self, model_name: str, **kwargs) -> None:
+        type(self).calls.append(kwargs)
+        if kwargs.get("local_files_only") and not type(self).cached:
+            raise ValueError("model not in cache")
+
+    def embed(self, texts, batch_size=256):
+        import numpy as np
+
+        return [np.zeros(EMBEDDING_DIM) for _ in texts]
+
+
+@pytest.fixture
+def fake_fastembed(monkeypatch):
+    import fastembed
+
+    _FakeTextEmbedding.calls = []
+    monkeypatch.setattr(fastembed, "TextEmbedding", _FakeTextEmbedding)
+    return _FakeTextEmbedding
+
+
+def test_model_is_created_on_first_embed_only(fake_fastembed) -> None:
+    embedder = FastEmbedder()
+    assert fake_fastembed.calls == []
+
+    embedder.embed(["a"])
+    embedder.embed(["b"])
+    assert len(fake_fastembed.calls) == 1
+
+
+def test_cached_model_is_loaded_without_network(fake_fastembed) -> None:
+    fake_fastembed.cached = True
+    FastEmbedder().embed(["a"])
+
+    assert fake_fastembed.calls == [{"local_files_only": True}]
+
+
+def test_missing_model_is_downloaded(fake_fastembed) -> None:
+    fake_fastembed.cached = False
+    vectors = FastEmbedder().embed(["a"])
+
+    assert fake_fastembed.calls == [{"local_files_only": True}, {}]
+    assert len(vectors[0]) == EMBEDDING_DIM
