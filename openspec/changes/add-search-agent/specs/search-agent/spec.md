@@ -1,0 +1,72 @@
+## ADDED Requirements
+
+### Requirement: Search agent
+The system SHALL have a search agent built as a LangGraph ReAct agent that uses the recipe MCP tools over stdio and the model in `OPENROUTER_MODEL` with temperature 0. Its input is the user's request (any language), optional constraints (`max_time`, `carb_level`, `cuisine`, `diet`) and optional ids to exclude (options already shown). It SHALL be runnable with `python -m tastyai.agents.search_agent "<request>"`.
+
+#### Scenario: Request with constraints
+- **WHEN** the agent gets "low-carb Italian dinner" with `carb_level="low"` and `cuisine="italian"`
+- **THEN** its first search uses those filters
+
+#### Scenario: Excluded ids
+- **WHEN** the agent gets ids to exclude
+- **THEN** none of them appear in the candidates
+
+### Requirement: Search in English
+The agent SHALL always write the search query in English, even when the request is in another language, because English queries give much better results on this data.
+
+#### Scenario: Spanish request
+- **WHEN** the request is "algo rápido con pasta"
+- **THEN** the query sent to `search_recipes` is in English, like "quick pasta dish"
+
+### Requirement: Words become filters
+The agent SHALL turn words about time into a filter when no `max_time` was given: "quick", "fast", "rápido" and similar mean `max_time=30`.
+
+#### Scenario: Quick
+- **WHEN** the request is "quick chicken dinner" with no constraints
+- **THEN** the search uses `max_time=30`
+
+#### Scenario: Given constraint wins
+- **WHEN** the request says "quick" but `max_time=45` was given
+- **THEN** the search uses 45
+
+### Requirement: Judge results and loosen filters
+The agent SHALL check each result against the request and skip obvious misfits (like a dessert when the request is a dinner), instead of trusting similarity scores. When fewer than 2 results fit, it SHALL search again after loosening one filter, in this order: cuisine first, then time (50% more), then carb level. It SHALL never loosen `diet`. It SHALL do at most 3 searches, and this limit SHALL be enforced in code, not only in the prompt.
+
+#### Scenario: Good first search
+- **WHEN** the first search returns 3 results that fit
+- **THEN** the agent stops after 1 search
+
+#### Scenario: Too few results
+- **WHEN** a search with `cuisine="italian"` and `max_time=20` returns 1 fitting result
+- **THEN** the next search drops `cuisine` and keeps `max_time=20`
+
+#### Scenario: Diet stays
+- **WHEN** the request has `diet="vegetarian"`
+- **THEN** every search keeps that filter and every candidate is vegetarian
+
+#### Scenario: Search limit
+- **WHEN** the agent has already searched 3 times
+- **THEN** any further search call is refused and the agent returns what it has
+
+#### Scenario: Misfit skipped
+- **WHEN** a search for a dinner returns a cake among the results
+- **THEN** the cake isn't a candidate
+
+### Requirement: Structured output
+The agent SHALL return 2-3 candidates (id, title, total_time_min, carb_level and a one-line reason in English), the filters it ended up using, the list of filters it loosened, the number of searches, and a short note when nothing fit well. Every candidate id SHALL come from a search result in this run, checked in code.
+
+#### Scenario: Normal result
+- **WHEN** the search goes well
+- **THEN** the output has 2 or 3 candidates and an empty list of loosened filters
+
+#### Scenario: Loosened
+- **WHEN** the agent had to drop `cuisine`
+- **THEN** the loosened list says "cuisine"
+
+#### Scenario: Nothing fits
+- **WHEN** 3 searches give no fitting result
+- **THEN** the output has 0 or 1 candidates and a note saying nothing fit well
+
+#### Scenario: Invented id
+- **WHEN** the model returns an id that no search returned
+- **THEN** that candidate is dropped from the output
