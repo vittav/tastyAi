@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change redesign-web-app. Update Purpose after archive.
+The web interface: a name screen saved in the browser, recipe options as cards, conversational recipe comparison, a side drawer for details and the final recipe with its AI-generated image, and a trace panel with each turn's metrics.
 
 ## Requirements
 
