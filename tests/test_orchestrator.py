@@ -1466,6 +1466,79 @@ async def test_estimate_nutrition_once_per_recipe(tmp_path) -> None:
     assert all(n.estimated for n in first.values())
 
 
+async def test_zero_estimate_is_asked_again_once(tmp_path) -> None:
+    from tastyai.agents.nutrition import NutritionCache, estimate_nutrition
+
+    recipes = [RECIPES[1], RECIPES[2]]
+    model = SchemaModel({"NutritionEstimates": [
+        estimates((1, 0, 0.0, 0.0), (2, 250, 12.0, 8.0)),  # gpt-4o-mini sometimes says 0
+        estimates((1, 480, 30.0, 20.0)),  # the retry only asks for recipe 1
+    ]})  # fmt: skip
+    cache = NutritionCache(tmp_path / "nutrition.json")
+
+    result = await estimate_nutrition(model, recipes, cache)
+
+    assert model.calls == ["NutritionEstimates", "NutritionEstimates"]
+    assert result[1].calories_kcal == 480 and result[2].calories_kcal == 250
+    assert NutritionCache(tmp_path / "nutrition.json").get(1).calories_kcal == 480
+
+
+async def test_zero_twice_is_not_available_and_not_cached(tmp_path) -> None:
+    from tastyai.agents.nutrition import NutritionCache, estimate_nutrition
+
+    zero = estimates((1, 0, 0.0, 0.0))
+    model = SchemaModel({"NutritionEstimates": [zero, zero, estimates((1, 450, 28.0, 15.0))]})
+    path = tmp_path / "nutrition.json"
+
+    result = await estimate_nutrition(model, [RECIPES[1]], NutritionCache(path))
+
+    assert model.calls == ["NutritionEstimates", "NutritionEstimates"]  # one retry only
+    n = result[1]
+    assert (n.calories_kcal, n.protein_g, n.fat_g) == (None, None, None)  # not available
+    assert n.carbs_g == 12.0  # the recipe's own label is still known
+    assert NutritionCache(path).get(1) is None
+    again = await estimate_nutrition(model, [RECIPES[1]], NutritionCache(path))
+    assert again[1].calories_kcal == 450  # asked again next time
+
+
+def test_zero_entries_in_the_cache_file_are_ignored(tmp_path) -> None:
+    import json as _json
+
+    from tastyai.agents.finalize import Nutrition
+    from tastyai.agents.nutrition import NutritionCache
+
+    path = tmp_path / "nutrition.json"
+    path.write_text(_json.dumps({
+        "1": {"calories_kcal": 0, "protein_g": 0.0, "fat_g": 0.0, "carbs_g": 40.0},
+        "2": {"calories_kcal": 300, "protein_g": 20.0, "fat_g": 9.0, "carbs_g": 10.0},
+    }))  # fmt: skip
+    cache = NutritionCache(path)
+    assert cache.get(1) is None and cache.get(2).calories_kcal == 300
+
+    cache.put(3, Nutrition(calories_kcal=0, protein_g=0.0, fat_g=0.0, carbs_g=5.0))
+    assert cache.get(3) is None
+    cache.put(4, Nutrition(calories_kcal=200, protein_g=9.0, fat_g=4.0, carbs_g=5.0))
+    assert set(_json.loads(path.read_text())) == {"2", "4"}  # zeros never written
+
+
+def test_final_card_with_zero_calories_shows_not_available() -> None:
+    from tastyai.agents.finalize import FinalRecipe, Nutrition
+    from tastyai.agents.nutrition import NutritionCache, reuse_cached
+
+    final = FinalRecipe(
+        id=9, language="es", title="t", description="d", total_time_min=10,
+        time_is_estimated=False, ingredients=["x"], steps=["y"], translated=True,
+        nutrition=Nutrition(calories_kcal=0, protein_g=0.0, fat_g=0.0, carbs_g=7.0),
+    )  # fmt: skip
+    cache = NutritionCache()
+
+    card = reuse_cached(final, cache)
+
+    n = card.nutrition
+    assert (n.calories_kcal, n.protein_g, n.fat_g, n.carbs_g) == (None, None, None, 7.0)
+    assert cache.get(9) is None
+
+
 async def test_estimate_nutrition_without_a_label_uses_the_estimate() -> None:
     from tastyai.agents.nutrition import NutritionCache, estimate_nutrition
 

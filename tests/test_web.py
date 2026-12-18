@@ -57,7 +57,10 @@ def row(o: Option, nutrition: bool) -> dict:
     found = {"id": o.id, "title": o.title, "total_time_min": o.total_time_min,
              "carb_level": o.carb_level, "carbs_g": r["carbs_g"], "n_ingredients": 7,
              "n_steps": 4, "diet_tags": o.diet_tags}  # fmt: skip
-    if nutrition:
+    if nutrition and o.id == 102:  # the estimate came back as zeros twice: not available
+        found["nutrition"] = {"calories_kcal": None, "protein_g": None, "fat_g": None,
+                              "carbs_g": r["carbs_g"], "estimated": True}  # fmt: skip
+    elif nutrition:
         found["nutrition"] = {"calories_kcal": 300 + o.id, "protein_g": 20.0, "fat_g": 10.0,
                               "carbs_g": r["carbs_g"], "estimated": True}  # fmt: skip
     return found
@@ -432,6 +435,19 @@ def test_show_nutrition_fills_the_same_view(app: Page, kitchen: Kitchen) -> None
     expect(app.locator(".comparison")).to_contain_text("Estimated")
     expect(app.locator(".comparison .show-nutrition")).to_have_count(0)
     assert "nutri" in kitchen.received("vitor")[-1].lower()
+
+
+def test_nutrition_not_available_instead_of_zeros(app: Page) -> None:
+    start(app, "Vitor", "busco pollo")
+    send(app, "compara las tres")
+    app.click(".comparison .show-nutrition")
+
+    column = app.locator(".comparison .compare-col").nth(1)  # option 102
+    expect(column.locator(".nutrition")).to_contain_text("Not available")
+    expect(column.locator(".nutrition .n-value")).to_have_count(0)  # no "0 kcal"
+    expect(app.locator(".comparison .compare-col").nth(0).locator(".nutrition")).to_contain_text(
+        "401"
+    )
 
 
 # ---------------------------------------------------------------- Recipe drawer

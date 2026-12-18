@@ -436,6 +436,9 @@ function pick(node, n) {
 // ------------------------------------------------------------------ comparison
 
 function nutritionGrid(n) {
+  if (n.calories_kcal === null || n.calories_kcal === undefined) {
+    return `<div class="nutrition unavailable">Not available</div>`; // never "0 kcal"
+  }
   const cell = (value, label) => `<div><div class="n-value">${esc(value)}</div><div class="n-label">${label}</div></div>`;
   return `<div class="nutrition">
     ${cell(Math.round(n.calories_kcal), "kcal")}

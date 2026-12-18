@@ -82,8 +82,9 @@ OPTIONS_NOTE = (
 NUTRITION_NOTE = (
     "The nutrition estimates were just added to the comparison on screen: in one or two "
     "sentences, point out what stands out in the nutrition (`nutrition_highlights`: the "
-    "lowest calories, the most protein; when it's empty, the calories are close), not time "
-    "or carbs. Say the values are estimates."
+    "lowest calories, the most protein; when it's empty, nothing stands out), not time or "
+    "carbs. A recipe without calories has no estimate: say it isn't available. Say the "
+    "values are estimates."
 )
 ONE_OPTION_NOTE = (
     "Only one option was found: present it as the one found and offer to search "

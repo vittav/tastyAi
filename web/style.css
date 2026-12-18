@@ -322,3 +322,5 @@ ol.steps li::before { content: counter(step) "."; font-family: var(--font-serif)
   h1 { font-size: 34px; }
 }
 .open-card { font-family: var(--font-sans); }
+
+.nutrition.unavailable { display: block; font-size: 12px; color: var(--text-sandstone); }

@@ -33,6 +33,11 @@ class NutritionEstimates(BaseModel):
     recipes: list[RecipeNutrition]
 
 
+def is_valid(nutrition: Nutrition) -> bool:
+    """A usable estimate: gpt-4o-mini sometimes answers 0 kcal and 0 g for everything."""
+    return bool(nutrition.calories_kcal)
+
+
 class NutritionCache:
     """Estimates by recipe id; kept in a JSON file when `path` is given."""
 
@@ -41,12 +46,15 @@ class NutritionCache:
         self._items: dict[int, Nutrition] = {}
         if path is not None and Path(path).exists():
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
-            self._items = {int(k): Nutrition.model_validate(v) for k, v in raw.items()}
+            items = {int(k): Nutrition.model_validate(v) for k, v in raw.items()}
+            self._items = {k: n for k, n in items.items() if is_valid(n)}  # old zero entries
 
     def get(self, recipe_id: int) -> Nutrition | None:
         return self._items.get(recipe_id)
 
     def put(self, recipe_id: int, nutrition: Nutrition) -> None:
+        if not is_valid(nutrition):  # never kept: asked again next time
+            return
         self._items[recipe_id] = nutrition
         if self.path is not None:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
@@ -68,9 +76,12 @@ async def estimate_nutrition(
     cache: NutritionCache,
     config: dict | None = None,
 ) -> dict[int, Nutrition]:
-    """Nutrition per recipe (`get_recipe` dicts). One call for those not cached, none if all are."""
+    """Nutrition per recipe (`get_recipe` dicts). One call for those not cached (none if all
+    are), and one more for any the model skipped or answered with 0 kcal."""
     missing = [r for r in recipes if cache.get(r["id"]) is None]
-    if missing:
+    for _ in range(2):  # a zero or skipped estimate is asked again once
+        if not missing:
+            break
         structured = model.with_structured_output(NutritionEstimates, method="function_calling")
         answer = await structured.ainvoke(_messages(missing), config=config)
         if not isinstance(answer, NutritionEstimates):
@@ -79,9 +90,9 @@ async def estimate_nutrition(
         for recipe in missing:
             estimate = by_id.get(recipe["id"])
             if estimate is None:
-                continue  # the model skipped it: shown as unknown, asked again next time
+                continue  # the model skipped it
             label = recipe.get("carbs_g")
-            cache.put(
+            cache.put(  # a zero estimate isn't kept
                 recipe["id"],
                 Nutrition(
                     calories_kcal=estimate.calories_kcal,
@@ -90,16 +101,22 @@ async def estimate_nutrition(
                     carbs_g=label if label is not None else estimate.carbs_g,
                 ),
             )
-    return {r["id"]: cache.get(r["id"]) or Nutrition() for r in recipes}
+        missing = [r for r in missing if cache.get(r["id"]) is None]
+    # still none: "not available", with the recipe's own carb label when it has one
+    return {r["id"]: cache.get(r["id"]) or Nutrition(carbs_g=r.get("carbs_g")) for r in recipes}
 
 
 def reuse_cached(final: FinalRecipe, cache: NutritionCache) -> FinalRecipe:
     """The card with the cached calories, protein and fat; a new estimate is cached instead."""
     cached = cache.get(final.id)
     if cached is None:
-        if final.nutrition.calories_kcal is not None:
+        if is_valid(final.nutrition):
             cache.put(final.id, final.nutrition)
-        return final
+            return final
+        unavailable = final.nutrition.model_copy(  # a zero estimate: "not available"
+            update={"calories_kcal": None, "protein_g": None, "fat_g": None}
+        )
+        return final.model_copy(update={"nutrition": unavailable})
     nutrition = final.nutrition.model_copy(
         update={
             "calories_kcal": cached.calories_kcal,
