@@ -144,3 +144,14 @@ When the request has a list of ingredients, the search agent SHALL pass it to `s
 #### Scenario: Fridge request
 - **WHEN** the request has ingredients chicken, spinach and cream
 - **THEN** every search sends those ingredients, and each reason names the ones that recipe uses
+
+### Requirement: Not a meal
+Code SHALL drop results whose title says they're a seasoning, rub, spice mix, sauce, dressing or drink, before the model sees them, unless the request asks for one.
+
+#### Scenario: Herb mix
+- **WHEN** a dinner search returns "Italian Herb Mix With Parmesan"
+- **THEN** it isn't a candidate
+
+#### Scenario: Asked for a sauce
+- **WHEN** the request is "a sauce for pasta"
+- **THEN** sauces are kept
