@@ -1,0 +1,8 @@
+name: more-options-pt
+description: Portuguese, asks for more options, none of them repeated
+language: pt
+turns:
+  - say: Quero um jantar com frango hoje à noite
+    expect: {options: new}
+  - say: Mostre mais opções, por favor
+    expect: {options: new, refine: true}

@@ -11,7 +11,9 @@ SEARCH_RECIPES = (
     "language (recipes are in English). Returns up to `limit` short summaries, best match "
     "first: id, title, cuisine, total_time_min, carb_level, diet_tags and a similarity score. "
     "Returns an empty list when nothing fits the filters; loosen a filter and try again. "
-    "Times and carb levels are derived from the recipe text, so they are estimates."
+    "Times and carb levels are derived from the recipe text, so they are estimates. "
+    "With `ingredients`, only recipes that use at least one listed ingredient come back, "
+    "those using the most first, each with used_ingredients and missing_ingredients."
 )
 QUERY = "What the user wants to eat, in their own words, e.g. 'something light with fish'."
 MAX_TIME = "Maximum total cooking time, in minutes (e.g. 30 for 'quick')."
@@ -24,6 +26,10 @@ CUISINE = (
     "Leave empty for any cuisine."
 )
 DIET = "One of: vegetarian, vegan, gluten_free. Leave empty for no diet restriction."
+INGREDIENTS = (
+    "Ingredients the user has, in English (e.g. ['chicken', 'spinach', 'cream']). "
+    "Plurals match singulars. Leave empty to search without them."
+)
 LIMIT = "How many results to return (1 to 10, default 5). Larger values are capped at 10."
 
 GET_RECIPE = (

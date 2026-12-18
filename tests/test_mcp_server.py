@@ -81,6 +81,27 @@ async def test_all_filters_are_passed_through(session, loaded_store) -> None:
     assert [r["title"] for r in results] == ["Caprese Salad"]
 
 
+async def test_ingredients_through_mcp(session, loaded_store) -> None:
+    args = {"ingredients": ["chicken", "spinach"]}
+    results = data(await call(session, "search_recipes", query="dinner", **args))
+
+    expected = loaded_store.search("dinner", **args)
+    assert results == [r.model_dump() for r in expected]
+    assert results and all(r["used_ingredients"] for r in results)
+    assert all(
+        sorted(r["used_ingredients"] + r["missing_ingredients"]) == ["chicken", "spinach"]
+        for r in results
+    )
+
+
+async def test_search_description_explains_ingredients(session) -> None:
+    tools = {t.name: t for t in (await session.list_tools()).tools}
+    search = tools["search_recipes"]
+
+    assert "ingredients" in search.inputSchema["properties"]
+    assert "ingredient" in search.description.lower()
+
+
 async def test_limit_is_capped(session) -> None:
     results = data(await call(session, "search_recipes", query="food", limit=50))
 

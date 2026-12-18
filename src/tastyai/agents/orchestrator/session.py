@@ -12,7 +12,8 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 
-from tastyai.agents.finalize import FinalRecipe, finalize_recipe
+from tastyai.agents.finalize import FinalRecipe, Nutrition, finalize_recipe
+from tastyai.agents.nutrition import NutritionCache, estimate_nutrition, reuse_cached
 from tastyai.agents.orchestrator.graph import CHECKPOINT_TYPES, Deps, Orchestrator, TurnResult
 from tastyai.agents.orchestrator.language import update_language
 from tastyai.agents.orchestrator.state import Option
@@ -183,6 +184,7 @@ async def open_chat(
     profiles_path: Path | None = None,
     profile_model: Any = None,
     tracer: Tracer | None = None,
+    nutrition_cache: NutritionCache | None = None,
 ) -> AsyncIterator[ChatSession]:
     """Open the MCP server once, close it when the chat ends.
 
@@ -190,7 +192,9 @@ async def open_chat(
     `checkpoints_path` the chat lives in memory; without `profiles_path` there's no profile.
     A missing `thread_id` starts a new chat. On the way out the user's profile is updated.
     `tracer` defaults to Langfuse when its keys are set (see tastyai.observability).
+    Nutrition estimates are cached in `nutrition_cache` (in memory for this chat by default).
     """
+    nutrition_cache = nutrition_cache or NutritionCache()
     tracer = tracer or get_tracer()
     default = None
     needs_profile_model = profiles_path is not None and profile_model is None
@@ -218,6 +222,24 @@ async def open_chat(
         async def compare(ids: list[int]) -> dict[str, Any]:
             return await call_tool(compare_tool, {"ids": ids})
 
+        async def recipes(ids: list[int]) -> dict[int, dict[str, Any]]:
+            found = {}
+            for recipe_id in ids:
+                recipe = await call_tool(get_tool, {"id": recipe_id})
+                if isinstance(recipe, dict) and "error" not in recipe:
+                    found[recipe_id] = recipe
+            return found
+
+        async def nutrition(
+            found: list[dict[str, Any]], callbacks: list | None = None
+        ) -> dict[int, Nutrition]:
+            return await estimate_nutrition(
+                format_model or default,
+                found,
+                nutrition_cache,
+                config={"callbacks": callbacks or []},
+            )
+
         async def card(
             option: Option, language: str, callbacks: list | None = None
         ) -> tuple[dict[str, Any], FinalRecipe]:
@@ -227,7 +249,7 @@ async def open_chat(
             final = await finalize_recipe(
                 recipe, language, format_model or default, config={"callbacks": callbacks or []}
             )
-            return recipe, final
+            return recipe, reuse_cached(final, nutrition_cache)  # same numbers as compared
 
         async def details(
             option: Option, language: str, callbacks: list | None = None
@@ -266,6 +288,8 @@ async def open_chat(
                 compare,
                 finalize,
                 details,
+                recipes,
+                nutrition,
             ),
             checkpointer=checkpointer,
         )

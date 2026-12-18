@@ -22,6 +22,9 @@ class SearchRequest(BaseModel):
     request: str = Field(description="What the user asked for, in any language")
     constraints: Filters = Field(default_factory=Filters)
     exclude_ids: list[int] = Field(default_factory=list, description="Options already shown")
+    ingredients: list[str] = Field(
+        default_factory=list, description="Ingredients the user has, in English"
+    )
 
 
 class Candidate(BaseModel):
@@ -31,6 +34,12 @@ class Candidate(BaseModel):
     carb_level: CarbLevel
     diet_tags: list[DietTag] = Field(default_factory=list)
     reason: str = Field(description="One line, in English, on why it fits")
+    used_ingredients: list[str] = Field(
+        default_factory=list, description="The user's listed ingredients this recipe uses"
+    )
+    missing_ingredients: list[str] = Field(
+        default_factory=list, description="The user's listed ingredients it doesn't use"
+    )
 
 
 class SearchResult(BaseModel):

@@ -122,6 +122,7 @@ class _Run:
                 final=final,
                 details=getattr(result, "details", None),
                 facts=state.get("reply_facts"),
+                ingredients=list(state.get("ingredients", [])),
                 history=list(history),
                 trace_id=result.trace_id,
             )

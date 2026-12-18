@@ -68,3 +68,28 @@ async def test_dish_name_alone_on_real_data() -> None:
     queries = [c["query"].lower().strip() for c in recording.calls]
     assert "filet mignon" in queries, queries
     assert any("filet mignon" in c.title.lower() for c in result.candidates)
+
+
+async def test_three_options_when_three_fit_on_real_data() -> None:
+    """Real data: thousands of chicken dinners, so 3 fit."""
+    async with open_mcp_search() as tool:
+        result = await run_search_agent(
+            SearchRequest(request="a chicken dinner"), make_model(), tool
+        )
+
+    assert len(result.candidates) == 3, result
+
+
+async def test_fridge_request_on_real_data() -> None:
+    fridge = ["chicken", "spinach", "cream"]
+    async with open_mcp_search() as tool:
+        recording = RecordingTool(tool)
+        result = await run_search_agent(
+            SearchRequest(request="tengo pollo, espinaca y crema", ingredients=fridge),
+            make_model(),
+            recording,
+        )
+
+    assert all(call["ingredients"] == fridge for call in recording.calls)
+    assert len(result.candidates) == 3
+    assert all(len(c.used_ingredients) == 3 for c in result.candidates)  # the sample has them

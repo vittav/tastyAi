@@ -7,11 +7,11 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from tastyai.agents.orchestrator.language import LanguageState
-from tastyai.agents.search_models import Candidate, Filters, SearchResult
+from tastyai.agents.search_models import Candidate, Filters, SearchRequest, SearchResult
 from tastyai.data.cuisine import CUISINES
 from tastyai.store.models import CarbLevel, DietTag
 
-Intent = Literal["search", "refine", "compare", "choose", "details", "other"]
+Intent = Literal["search", "refine", "more", "compare", "choose", "details", "other"]
 RelativeChange = Literal["less_time", "less_carbs"]
 ConstraintName = Literal["max_time", "carb_level", "cuisine", "diet"]
 Cuisine = Literal[CUISINES]  # type: ignore[valid-type]
@@ -49,16 +49,32 @@ class Understanding(BaseModel):
 
     intent: Intent = Field(
         description="search: a new request for food. refine: change the current options "
-        "(quicker, less carbs, something else like this) or add a food preference. compare: "
-        "a question about the options shown. choose: the user picks one option. details: "
-        "the user wants to know more about one option without choosing it yet. other: "
-        "anything else."
+        "(quicker, less carbs, something else like this) or add a food preference. more: "
+        "more options for the same request. compare: a question about the options shown, "
+        "or their nutrition. choose: the user picks one option. details: the user wants to "
+        "know more about one option without choosing it yet. other: anything else."
     )
     food_request: str | None = Field(
         default=None,
         description="What the user wants to eat so far, in short English: the current food "
         "request plus every food word of this message (an ingredient, a dish, a meal), or a "
         "new one when the user changes topic. Null only when nothing about food was said yet.",
+    )
+    ingredients: list[str] = Field(
+        default_factory=list,
+        description="Ingredients the user says they have in THIS message, in English "
+        '("tengo pollo y espinaca" -> ["chicken", "spinach"]). Not the main ingredient of a '
+        'dish they ask for ("una cena con pollo" -> []). Empty if none.',
+    )
+    removed_ingredients: list[str] = Field(
+        default_factory=list,
+        description="Ingredients the user says they no longer have or want, in English "
+        '("ya no tengo espinaca" -> ["spinach"]). Usually empty.',
+    )
+    nutrition: bool = Field(
+        default=False,
+        description="True when the user asks about the nutrition, calories, protein or fat "
+        "of the options",
     )
     constraints: UnderstoodConstraints = Field(
         default_factory=UnderstoodConstraints,
@@ -89,6 +105,9 @@ class ChatState(TypedDict, total=False):
     language_state: LanguageState
     constraints: Filters
     request: str  # the running food request, in English ("lunch with meat, filet mignon")
+    ingredients: list[str]  # what the user has, in English, until removed or a new topic
+    compared_ids: list[int]  # the options compared last (nutrition is asked about them)
+    last_search: SearchRequest | None  # what the last search sent ("more" sends it again)
     details_id: int | None  # the option whose details were shown last
     options_shown: list[Option]
     last_options: list[Option]

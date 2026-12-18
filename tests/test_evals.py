@@ -185,6 +185,21 @@ def test_each_constraint(constraints, ids, ok) -> None:
     assert results(record(ids=ids, constraints=constraints))["constraints"] is ok
 
 
+def test_language_ignores_titles_and_the_table() -> None:
+    titles = ["Blackened Chicken Bites", "Stuffed Chicken On The Grill", "Lip Smackin' Chicken"]
+    options = [candidate(1).model_copy(update={"title": t}) for t in titles[:2]]
+    reply = (
+        "| | **Blackened Chicken Bites** | **Stuffed Chicken On The Grill** |\n|---|---|---|\n"
+        "| Tempo | 30 min | 60 min |\n\n"
+        "Encontrei mais opções:\n1. **Blackened Chicken Bites** - 30 min, baixo carboidrato.\n"
+        "2. **Stuffed Chicken On The Grill** - 60 min, baixo carboidrato.\n"
+        "3. **Lip Smackin' Chicken** - 215 min.\nQual delas parece boa?"
+    )
+    comparison = {"recipes": [{"id": 9, "title": titles[2]}]}
+    rec = record(reply=reply, language="pt", options=options, comparison=comparison)
+    assert results(rec)["language"] is True
+
+
 def test_language_broken() -> None:
     rec = record(reply="Ecco due ricette italiane a basso contenuto di carboidrati, perfette.")
     assert results(rec)["language"] is False
@@ -263,6 +278,49 @@ def test_meat_case_is_in_the_suite() -> None:
         "Estou com vontade de almoçar", "Gosto de coisas com carne", "Filet mignon, talvez",
     ]  # fmt: skip
     assert case.turns[3].expect.details
+
+
+def test_ingredients_expected() -> None:
+    expect = Expect(options="new", ingredients=["chicken", "spinach"])
+    good = record(expect=expect, ingredients=["chicken", "spinach", "cream"])
+    assert results(good)["expected ingredients"] is True
+    missing = record(expect=expect, ingredients=["chicken"])
+    assert results(missing)["expected ingredients"] is False
+
+
+def test_options_use_the_listed_ingredients() -> None:
+    lines = {1: ["1 lb chicken", "salt"], 3: ["2 tomatoes"]}
+    recipes = {i: {**RECIPES[i], "ingredients": lines[i]} for i in (1, 3)}
+    good = record(recipes=recipes, ingredients=["chicken", "tomatoes"])
+    assert results(good)["ingredients used"] is True
+    bad = record(recipes=recipes, ingredients=["chicken"])
+    assert results(bad)["ingredients used"] is False  # the salad uses none
+    assert "ingredients used" not in results(record())  # nothing listed
+
+
+def test_nutrition_expected() -> None:
+    expect = Expect(options="none", compare=True, nutrition=True)
+    n = {"calories_kcal": 400, "protein_g": 30, "fat_g": 10, "carbs_g": 12, "estimated": True}
+    full = {"recipes": [{"id": 1, "nutrition": n}, {"id": 3, "nutrition": n}]}
+    good = record(search=False, expect=expect, recipes={}, comparison=full)
+    assert results(good)["expected nutrition"] is True
+    half = {"recipes": [{"id": 1, "nutrition": n}, {"id": 3}]}
+    bad = record(search=False, expect=expect, recipes={}, comparison=half)
+    assert results(bad)["expected nutrition"] is False
+
+
+def test_new_cases_are_in_the_suite() -> None:
+    cases = {c.name: c for c in load_cases()}
+
+    ingredients = cases["ingredients-en"]
+    assert ingredients.language == "en"
+    assert ingredients.turns[0].expect.ingredients
+    compare = cases["compare-nutrition-es"]
+    assert compare.language == "es"
+    assert any(t.expect.compare and not t.expect.nutrition for t in compare.turns)
+    assert compare.turns[-1].expect.nutrition
+    more = cases["more-options-pt"]
+    assert more.language == "pt" and more.turns[-1].expect.refine
 
 
 def test_cost_from_tokens() -> None:

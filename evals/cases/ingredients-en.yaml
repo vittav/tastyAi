@@ -1,0 +1,12 @@
+name: ingredients-en
+description: English, cooking from what's in the fridge, then one more ingredient
+language: en
+turns:
+  - say: I have chicken, spinach and cream in the fridge. What can I make for dinner?
+    expect:
+      options: new
+      ingredients: [chicken, spinach, cream]
+  - say: I also have some mushrooms
+    expect:
+      options: new
+      ingredients: [chicken, spinach, cream, mushrooms]

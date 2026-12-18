@@ -6,7 +6,7 @@ code, not only in the prompt: the given filters, the diet, the loosening order, 
 ids, the 3-search limit and the check that every candidate came from a search.
 
 Usage: python -m tastyai.agents.search_agent "<request>" [--max-time 30] [--carb-level low]
-       [--cuisine italian] [--diet vegetarian] [--exclude 101 102]
+       [--cuisine italian] [--diet vegetarian] [--exclude 101 102] [--ingredients chicken]
 """
 
 import argparse
@@ -44,6 +44,7 @@ from tastyai.agents.search_rules import (
     is_high_carb_title,
     is_junk_title,
 )
+from tastyai.store.ingredients import clean_ingredients
 from tastyai.store.recipe_store import CARB_LEVELS
 
 MAX_SEARCHES = 3
@@ -95,6 +96,7 @@ class _Run:
         self.given = request.constraints
         self.time_word = has_time_word(request.request)
         self.exclude = set(request.exclude_ids)
+        self.ingredients = clean_ingredients(request.ingredients)
         self.filters: Filters | None = None
         self.loosened: list[LoosenedFilter] = []
         self.searches = 0
@@ -130,10 +132,15 @@ def _format_results(run: _Run, filters: Filters, results: list[dict[str, Any]]) 
         f"- id {r['id']}: {r['title']} | "
         + (f"cuisine {r['cuisine']} | " if show_cuisine else "")
         + f"{r['total_time_min']} min | carbs {r['carb_level']} | "
-        f"diet {', '.join(r['diet_tags']) or '-'}"
+        f"diet {', '.join(r['diet_tags']) or '-'}" + (_uses(r) if run.ingredients else "")
         for r in results
     ]
     return "\n".join([header, *lines])
+
+
+def _uses(result: dict[str, Any]) -> str:
+    used, missing = result.get("used_ingredients") or [], result.get("missing_ingredients") or []
+    return f" | uses {', '.join(used) or 'none'} | missing {', '.join(missing) or 'none'}"
 
 
 # ---------------------------------------------------------------- tools the model sees
@@ -153,7 +160,9 @@ class _SearchArgs(BaseModel):
 
 
 class _SubmitArgs(BaseModel):
-    candidates: list[CandidatePick] = Field(description="The 2-3 best fits, best first")
+    candidates: list[CandidatePick] = Field(
+        description="The 3 best fits, best first (fewer only when fewer fit)"
+    )
     note: str | None = Field(default=None, description="Only when nothing fit well: why")
 
 
@@ -171,6 +180,8 @@ def _tools(run: _Run, mcp_search: BaseTool) -> list[BaseTool]:
         extra = RESULTS_PER_SEARCH if low_carb else 0  # room for high-carb titles dropped below
         limit = min(MCP_MAX_LIMIT, RESULTS_PER_SEARCH + len(run.exclude) + extra)
         args = {"query": query, **filters.model_dump(exclude_none=True), "limit": limit}
+        if run.ingredients:  # every search, whatever the model writes in the query
+            args["ingredients"] = run.ingredients
         message = await mcp_search.ainvoke(
             {
                 "type": "tool_call",
@@ -222,9 +233,23 @@ def _first_message(request: SearchRequest) -> HumanMessage:
     given = request.constraints.model_dump(exclude_none=True)
     lines = [f"Request: {request.request}"]
     lines.append(f"Filters already applied for you: {given or 'none'}")
+    if request.ingredients:
+        lines.append(
+            f"Ingredients the user has (sent with every search for you): "
+            f"{', '.join(request.ingredients)}"
+        )
     if request.exclude_ids:
         lines.append(f"{len(request.exclude_ids)} recipes the user has already seen are excluded.")
     return HumanMessage("\n".join(lines))
+
+
+def _reason(pick: CandidatePick, found: dict[str, Any]) -> str:
+    """The grounded reason, plus the listed ingredients the recipe uses (from the search)."""
+    reason = grounded_reason(pick.reason, found)
+    used = found.get("used_ingredients") or []
+    if not used:
+        return reason
+    return f"{reason.rstrip().rstrip('.')}. Uses {', '.join(used)}."
 
 
 def _result(run: _Run) -> SearchResult:
@@ -240,7 +265,9 @@ def _result(run: _Run) -> SearchResult:
                 total_time_min=found["total_time_min"],
                 carb_level=found["carb_level"],
                 diet_tags=found["diet_tags"],
-                reason=grounded_reason(pick.reason, found),
+                reason=_reason(pick, found),
+                used_ingredients=found.get("used_ingredients") or [],
+                missing_ingredients=found.get("missing_ingredients") or [],
             )
         )
     candidates = candidates[:3]
@@ -325,13 +352,14 @@ async def open_mcp_search() -> AsyncIterator[BaseTool]:
 
 
 async def _main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Find 2-3 recipes for a request.")
+    parser = argparse.ArgumentParser(description="Find up to 3 recipes for a request.")
     parser.add_argument("request")
     parser.add_argument("--max-time", type=int)
     parser.add_argument("--carb-level", choices=CARB_LEVELS)
     parser.add_argument("--cuisine")
     parser.add_argument("--diet", choices=["vegetarian", "vegan", "gluten_free"])
     parser.add_argument("--exclude", type=int, nargs="*", default=[])
+    parser.add_argument("--ingredients", nargs="*", default=[])
     args = parser.parse_args(argv)
 
     request = SearchRequest(
@@ -343,6 +371,7 @@ async def _main(argv: list[str] | None = None) -> None:
             diet=args.diet,
         ),  # fmt: skip
         exclude_ids=args.exclude,
+        ingredients=args.ingredients,
     )
     model = make_model()  # fails fast, before starting the MCP server, if the env is missing
     usage = UsageMetadataCallbackHandler()

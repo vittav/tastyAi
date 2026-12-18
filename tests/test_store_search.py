@@ -20,6 +20,7 @@ def test_returns_summaries_best_first(loaded_store) -> None:
     assert scores == sorted(scores, reverse=True)
     assert set(RecipeSummary.model_fields) == {
         "id", "title", "cuisine", "total_time_min", "carb_level", "diet_tags", "score",
+        "used_ingredients", "missing_ingredients",  # set only when ingredients are listed
     }  # fmt: skip
 
 
@@ -232,3 +233,134 @@ def test_new_collections_get_the_title_index() -> None:
 
     fields = [c.kwargs["field_name"] for c in client.create_payload_index.call_args_list]
     assert "title" in fields
+
+
+# ---------------------------------------------------------------- Requirement: Ingredient search
+
+FLORENTINE = 301  # chicken, spinach, cream
+ALFREDO = 302  # chicken, cream
+SPINACH_DIP = 303  # spinach, cream (vegetarian)
+GARLIC_CHICKEN = 304  # chicken
+BRUSCHETTA = 305  # tomato (singular)
+FRIDGE = ["chicken", "spinach", "cream"]
+
+
+@pytest.fixture
+def fridge_store(loaded_store):
+    from tastyai.store.recipe_store import load_recipes
+
+    from conftest import store_recipe
+
+    recipes = [
+        store_recipe(FLORENTINE, "Creamy Chicken Florentine", "italian", 35, "low",
+                     ner=["chicken breasts", "fresh spinach", "heavy cream"]),
+        store_recipe(ALFREDO, "Chicken Alfredo", "italian", 30, "high",
+                     ner=["chicken", "heavy cream", "fettuccine"]),
+        store_recipe(SPINACH_DIP, "Spinach Dip", "american", 15, "low", ["vegetarian"],
+                     ner=["frozen spinach", "sour cream", "garlic"]),
+        store_recipe(GARLIC_CHICKEN, "Garlic Chicken", "other", 40, "low",
+                     ner=["chicken thighs", "garlic", "butter"]),
+        store_recipe(BRUSCHETTA, "Bruschetta", "italian", 15, "high", ["vegetarian"],
+                     ner=["tomato", "basil", "bread"]),
+    ]  # fmt: skip
+    load_recipes(
+        loaded_store.client,
+        loaded_store.embedder,
+        [Recipe(**r) for r in recipes],
+        loaded_store.collection,
+    )
+    return loaded_store
+
+
+def test_ranked_by_coverage(fridge_store) -> None:
+    results = fridge_store.search("dinner", ingredients=FRIDGE, limit=10)
+
+    counts = [len(r.used_ingredients) for r in results]
+    assert results[0].id == FLORENTINE and counts[0] == 3
+    assert {r.id for r in results[1:3]} == {ALFREDO, SPINACH_DIP}
+    assert counts == sorted(counts, reverse=True)  # all three, then two, then one
+    assert all(n >= 1 for n in counts)  # only recipes that use at least one
+    assert {101, 107, GARLIC_CHICKEN} <= {r.id for r in results}  # chicken only
+
+
+def test_same_coverage_by_semantic_score(fridge_store) -> None:
+    results = fridge_store.search("garlic", ingredients=["chicken"], limit=10)
+
+    singles = [r for r in results if len(r.used_ingredients) == 1]
+    assert singles[0].id == GARLIC_CHICKEN
+    assert [r.score for r in singles] == sorted((r.score for r in singles), reverse=True)
+
+
+def test_matched_and_missing(fridge_store) -> None:
+    results = {r.id: r for r in fridge_store.search("dinner", ingredients=FRIDGE, limit=10)}
+
+    assert results[ALFREDO].used_ingredients == ["chicken", "cream"]
+    assert results[ALFREDO].missing_ingredients == ["spinach"]
+    assert results[FLORENTINE].missing_ingredients == []
+
+
+def test_plurals(fridge_store) -> None:
+    plural = {r.id for r in fridge_store.search("salad", ingredients=["tomatoes"], limit=10)}
+    singular = {r.id for r in fridge_store.search("salad", ingredients=["tomato"], limit=10)}
+
+    assert BRUSCHETTA in plural  # "tomato" in its ingredients
+    assert 101 in singular  # "tomatoes" in its ingredients
+    assert plural == singular
+
+
+def test_ingredient_filters_still_apply(fridge_store) -> None:
+    results = fridge_store.search("dinner", ingredients=FRIDGE, diet="vegetarian", limit=10)
+
+    assert results and results[0].id == SPINACH_DIP
+    assert all("vegetarian" in r.diet_tags for r in results)
+
+
+def test_no_ingredients_no_lists(fridge_store) -> None:
+    [result] = fridge_store.search("chicken", limit=1)
+    assert result.used_ingredients is None and result.missing_ingredients is None
+
+
+def test_uses_ingredient() -> None:
+    from tastyai.store.ingredients import split_used
+
+    lines = ["2 boneless chicken breasts", "1 c. heavy cream", "salt"]
+    assert split_used(lines, ["chicken", "cream", "spinach"]) == (
+        ["chicken", "cream"],
+        ["spinach"],
+    )
+    assert split_used(["3 ripe tomatoes"], ["tomato"]) == (["tomato"], [])
+    assert split_used(["1 lb. potato"], ["potatoes"]) == (["potatoes"], [])
+    assert split_used(["1 c. sour cream"], ["sour cream"]) == (["sour cream"], [])
+    assert split_used(["1 c. cream", "1 tsp. sour salt"], ["sour cream"]) == ([], ["sour cream"])
+    assert split_used(["1 c. creamed corn"], ["cream"]) == ([], ["cream"])  # whole words only
+
+
+def test_ingredients_index_is_added_to_an_existing_collection() -> None:
+    from unittest.mock import MagicMock
+
+    from qdrant_client import models
+
+    from tastyai.store.recipe_store import ensure_text_indexes
+
+    client = MagicMock()
+    client.get_collection.return_value.payload_schema = {"title": object()}
+    ensure_text_indexes(client, "recipes")
+
+    [call] = client.create_payload_index.call_args_list
+    assert call.kwargs["field_name"] == "ingredients"
+    assert isinstance(call.kwargs["field_schema"], models.TextIndexParams)
+    client.upsert.assert_not_called()  # nothing re-embedded
+
+
+def test_new_collections_get_the_ingredients_index() -> None:
+    from unittest.mock import MagicMock
+
+    from tastyai.store.recipe_store import ensure_collection
+
+    client = MagicMock()
+    client.collection_exists.return_value = False
+    client.get_collection.return_value.payload_schema = {}
+    ensure_collection(client, "recipes", 384)
+
+    fields = [c.kwargs["field_name"] for c in client.create_payload_index.call_args_list]
+    assert {"title", "ingredients"} <= set(fields)

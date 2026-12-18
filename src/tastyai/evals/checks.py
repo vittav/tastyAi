@@ -7,6 +7,7 @@ from tastyai.agents.finalize import FinalRecipe
 from tastyai.agents.orchestrator.language import detect_language
 from tastyai.agents.search_models import Candidate, Filters, SearchResult
 from tastyai.evals.cases import Expect
+from tastyai.store.ingredients import split_used, uses
 from tastyai.store.recipe_store import carb_levels_up_to
 
 MAX_SECONDS = 20.0
@@ -34,6 +35,7 @@ class TurnRecord:
     final: FinalRecipe | None = None
     details: FinalRecipe | None = None  # an option's details, shown without choosing it
     facts: dict[str, Any] | None = None  # what the reply call got (the tool results)
+    ingredients: list[str] = field(default_factory=list)  # listed by the user, after the turn
     history: list[tuple[str, str]] = field(default_factory=list)  # earlier (user, reply)
     trace_id: str | None = None
 
@@ -45,8 +47,19 @@ class CheckResult:
     detail: str = ""
 
 
+def _prose(r: TurnRecord) -> str:
+    """The reply without the code-rendered table and the (English) recipe titles."""
+    lines = [line for line in r.reply.splitlines() if not line.lstrip().startswith("|")]
+    text = "\n".join(lines)
+    titles = [o.title for o in r.options]
+    titles += [row.get("title", "") for row in (r.comparison or {}).get("recipes", [])]
+    for title in sorted(filter(None, titles), key=len, reverse=True):
+        text = text.replace(title, " ")
+    return text
+
+
 def check_language(r: TurnRecord) -> CheckResult:
-    code, confidence = detect_language(r.reply)
+    code, confidence = detect_language(_prose(r))
     return CheckResult("language", code == r.language, f"{code} ({confidence:.2f})")
 
 
@@ -97,6 +110,17 @@ def check_no_search(r: TurnRecord) -> CheckResult:
     return CheckResult("no search", ok, detail)
 
 
+def check_ingredients_used(r: TurnRecord) -> CheckResult:
+    """Every new option uses at least one of the listed ingredients."""
+    unused = [
+        o.title
+        for o in r.options
+        if (recipe := r.recipes.get(o.id)) is not None
+        and not split_used(recipe["ingredients"], r.ingredients)[0]
+    ]
+    return CheckResult("ingredients used", not unused, ", ".join(unused))
+
+
 def check_recipe_counts(r: TurnRecord) -> CheckResult:
     original = r.recipes.get(r.final.id)
     if original is None:
@@ -118,6 +142,14 @@ def check_expectations(r: TurnRecord) -> list[CheckResult]:
         ok = r.details is not None and r.final is None
         detail = "chosen" if r.final is not None else ("" if ok else "no details")
         out.append(CheckResult("expected details", ok, detail))
+    if e.ingredients is not None:
+        missing = [i for i in e.ingredients if not any(uses([have], i) for have in r.ingredients)]
+        detail = f"missing {missing}, got {r.ingredients}" if missing else ""
+        out.append(CheckResult("expected ingredients", not missing, detail))
+    if e.nutrition:
+        rows = (r.comparison or {}).get("recipes", [])
+        ok = bool(rows) and all((row.get("nutrition") or {}).get("estimated") for row in rows)
+        out.append(CheckResult("expected nutrition", ok, f"{len(rows)} compared"))
     wanted = e.constraints.model_dump(exclude_unset=True)
     if wanted:
         wrong = {k: getattr(r.constraints, k) for k, v in wanted.items()
@@ -133,6 +165,8 @@ def run_checks(r: TurnRecord) -> list[CheckResult]:
         out.append(check_constraints(r))
     if r.recipes:
         out.append(check_ids(r))
+    if r.ingredients and r.options:
+        out.append(check_ingredients_used(r))
     if r.expect.refine:
         out.append(check_no_repeats(r))
     if r.expect.compare:

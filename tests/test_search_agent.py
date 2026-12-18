@@ -512,3 +512,60 @@ def test_prompt_says_loosened_filters_stop_mattering() -> None:
 def test_prompt_says_to_search_the_dish_name_alone() -> None:
     text = PROMPT.lower()
     assert "dish name alone" in text and '"filet mignon"' in text
+
+
+# ---------------------------------------------------------------- Three options
+
+
+async def test_enough_results_three_candidates(mcp_search) -> None:
+    result, model = await run(
+        mcp_search,
+        [search_call("chicken tomatoes basil"),
+         submit_call([(101, "a"), (103, "b"), (107, "c"), (102, "d")])],
+    )  # fmt: skip
+
+    assert len(tool_outputs(model)[0].splitlines()) == 6  # header + 5 results
+    assert [c.id for c in result.candidates] == [101, 103, 107]
+
+
+def test_prompt_asks_for_three_when_three_fit() -> None:
+    text = PROMPT.lower()
+    assert "3 best fits" in text and "fewer only when fewer fit" in text
+
+
+# ---------------------------------------------------------------- Ingredient requests
+
+
+async def test_fridge_request(mcp_search) -> None:
+    fridge = ["chicken", "tomatoes", "cream"]
+    model = ScriptedChatModel(script=[
+        search_call("chicken tomato"),
+        search_call("creamy chicken"),
+        submit_call([(101, "Italian and low carb"), (107, "uses chicken and tomatoes, quick"),
+                     (103, "fresh salad")]),
+    ])  # fmt: skip
+    request = SearchRequest(request="I have chicken, tomatoes and cream", ingredients=fridge)
+
+    result = await run_search_agent(request, model, mcp_search)
+
+    assert len(mcp_search.calls) == 2
+    assert all(call["ingredients"] == fridge for call in mcp_search.calls)
+    first = tool_outputs(model)[0]
+    assert "uses chicken, tomatoes | missing cream" in first  # Chicken Cacciatore
+    by_id = {c.id: c for c in result.candidates}
+    assert by_id[101].used_ingredients == ["chicken", "tomatoes"]
+    assert by_id[107].used_ingredients == ["chicken"]
+    assert by_id[107].missing_ingredients == ["tomatoes", "cream"]
+    for c in result.candidates:  # every reason names the listed ingredients it uses
+        assert all(name in c.reason for name in c.used_ingredients), c.reason
+    assert "tomatoes" not in by_id[107].reason  # the model's claim is replaced
+
+
+async def test_no_ingredients_none_sent(mcp_search) -> None:
+    await run(mcp_search, [search_call("chicken"), submit_call([(101, "a"), (107, "b")])])
+    assert "ingredients" not in mcp_search.calls[0]
+
+
+def test_prompt_explains_ingredient_requests() -> None:
+    text = PROMPT.lower()
+    assert "ingredients" in text and "uses" in text

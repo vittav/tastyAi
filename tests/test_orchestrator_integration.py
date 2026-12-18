@@ -95,3 +95,46 @@ async def test_off_topic_in_spanish() -> None:
         reply = await bot.send("Oye, ¿sabes qué tiempo va a hacer mañana en Madrid?")
         state = await bot.state()
     assert state["last_options"] == [] and detect(reply) == "es"
+
+
+THREE = [*SHOWN, option(3, "Chicken Stir Fry", 15, "low")]
+
+
+async def test_understand_listed_ingredients() -> None:
+    u = await understand(make_model(), "tengo pollo, espinaca y crema", [], [])
+    assert u.intent == "search"
+    assert {i.lower() for i in u.ingredients} == {"chicken", "spinach", "cream"}
+
+
+async def test_understand_adding_one_more_ingredient() -> None:
+    u = await understand(
+        make_model(), "e também tenho cogumelos", THREE, [],
+        food_request="chicken, spinach and cream", ingredients=["chicken", "spinach", "cream"],
+    )  # fmt: skip
+    assert u.intent == "refine"
+    assert [i.lower() for i in u.ingredients] == ["mushrooms"]
+
+
+async def test_understand_more() -> None:
+    u = await understand(make_model(), "mostre mais opções", THREE, [], food_request="chicken")
+    assert u.intent == "more"
+
+
+async def test_understand_compare_them() -> None:
+    u = await understand(make_model(), "compare them", THREE, [])
+    assert u.intent == "compare" and u.options in ([], [1, 2, 3]) and not u.nutrition
+
+
+async def test_understand_compare_two() -> None:
+    u = await understand(make_model(), "compare the first and the third", THREE, [])
+    assert u.intent == "compare" and u.options == [1, 3]
+
+
+async def test_understand_nutrition() -> None:
+    u = await understand(make_model(), "and the nutrition?", THREE, [])
+    assert u.intent == "compare" and u.nutrition
+
+
+async def test_understand_a_dish_with_chicken_lists_no_ingredients() -> None:
+    u = await understand(make_model(), "Quiero una cena con pollo para esta noche", [], [])
+    assert u.intent == "search" and u.ingredients == []

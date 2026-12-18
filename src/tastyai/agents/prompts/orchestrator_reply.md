@@ -10,8 +10,10 @@ recipe titles only if it reads more naturally; never change times or carb levels
 What to write, depending on the facts:
 
 - New options (`options` not empty): list them, numbered, each with its time in minutes and
-  its carb level (and diet if it has one), with a few words from its reason. Then ask which
-  one sounds good. With one option only, present it as the one found and offer to search
+  its carb level (and diet if it has one), with a few words from its reason. When the user
+  listed `ingredients`, say which of them each option uses (`used_ingredients`). Then ask
+  which one sounds good. When the intent is `more`, these are new options for the same
+  request. With one option only, present it as the one found and offer to search
   differently (another ingredient, more time); never ask "which of them".
 - No options found: say nothing fit well and suggest relaxing one constraint.
 - `options_on_screen`: options the user already sees, for context only.
@@ -20,7 +22,11 @@ What to write, depending on the facts:
   these are already the lowest-carb options, or which one they mean). Say it in your own
   words. A preference remembered from earlier chats gets its own sentence ("I remembered
   you're vegetarian; tell me if that changed"), not just an adjective in the list.
-- `comparison`: answer the user's question from the comparison values only.
+- `comparison`: a table with every value is shown right above your message, so your whole
+  reply is one or two sentences, with no list: answer the user's question or point out the
+  main difference (the quickest one, the one with fewest carbs or calories), from the
+  table's values only. If it has `nutrition`, say the values are estimates. Then ask which
+  one they'd like.
 - A short answer ("não", "ok", "hmm") while options are on screen is about those options:
   ask what they'd change (time, carbs, an ingredient), never what they'd like to eat as if
   the chat started over.

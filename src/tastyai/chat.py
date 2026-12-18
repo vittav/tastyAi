@@ -16,6 +16,8 @@ from typing import Any
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 
 from tastyai.agents.finalize import render_recipe
+from tastyai.agents.nutrition import CACHE_PATH as NUTRITION_PATH
+from tastyai.agents.nutrition import NutritionCache
 from tastyai.agents.orchestrator.session import open_chat
 from tastyai.memory.store import CHECKPOINTS_PATH, PROFILES_PATH
 
@@ -69,6 +71,7 @@ def main(argv: list[str] | None = None) -> None:
         **chat_options(argv),
         checkpoints_path=CHECKPOINTS_PATH,
         profiles_path=PROFILES_PATH,
+        nutrition_cache=NutritionCache(NUTRITION_PATH),
     )
     try:
         asyncio.run(run_chat(chat))

@@ -53,6 +53,11 @@ def _short_answer_note(message: str) -> str:
     )
 
 
+TABLE_NOTE = (
+    "The comparison table with every value is already on screen above your reply: write "
+    "one or two sentences with no list and no recipe-by-recipe values, only the main "
+    "difference or the answer to the question."
+)
 ONE_OPTION_NOTE = (
     "Only one option was found: present it as the one found and offer to search "
     "differently. Don't ask which one they prefer."
@@ -67,6 +72,8 @@ def build_facts(state: ChatState, message: str) -> dict[str, Any]:
         "intent": understanding.intent if understanding else "other",
         "constraints": state["constraints"].model_dump(exclude_none=True),
     }
+    if state.get("ingredients"):
+        facts["ingredients"] = list(state["ingredients"])
     notes = list(state.get("notes") or [])
     result = state.get("search_result")
     shown = state.get("last_options") or []
@@ -81,6 +88,8 @@ def build_facts(state: ChatState, message: str) -> dict[str, Any]:
         }
         if len(shown) == 1:
             notes.append(ONE_OPTION_NOTE)
+    elif state.get("comparison") is not None:  # it has every option it's about
+        notes.append(TABLE_NOTE)
     elif shown and (facts["intent"] != "other" or short):  # off topic: don't relist
         facts["options_on_screen"] = [_option(i, o) for i, o in enumerate(shown, 1)]
         if facts["intent"] == "other" and not chosen_shown:

@@ -1,0 +1,10 @@
+name: compare-nutrition-es
+description: Spanish, compare the three options, then ask for their nutrition
+language: es
+turns:
+  - say: Quiero una cena con pollo para esta noche
+    expect: {options: new}
+  - say: Compara las tres opciones
+    expect: {options: none, compare: true}
+  - say: ¿Y la información nutricional de cada una?
+    expect: {options: none, compare: true, nutrition: true}

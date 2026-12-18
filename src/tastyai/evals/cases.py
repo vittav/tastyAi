@@ -36,6 +36,12 @@ class Expect(BaseModel):
     constraints: Filters = Field(
         default_factory=Filters, description="constraints that must be in force after the turn"
     )
+    ingredients: list[str] | None = Field(
+        default=None, description="ingredients that must be listed after the turn (English)"
+    )
+    nutrition: bool = Field(
+        default=False, description="the comparison has nutrition for every compared recipe"
+    )
 
 
 class CaseTurn(BaseModel):

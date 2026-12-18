@@ -35,7 +35,14 @@ def anyio_backend() -> str:
 
 
 def understood(
-    intent: str, options: list[int] | None = None, relative=(), food_request=None, **constraints
+    intent: str,
+    options: list[int] | None = None,
+    relative=(),
+    food_request=None,
+    ingredients=(),
+    removed_ingredients=(),
+    nutrition=False,
+    **constraints,
 ):
     return Understanding(
         intent=intent,
@@ -43,6 +50,9 @@ def understood(
         relative_changes=list(relative),
         options=options or [],
         food_request=food_request,
+        ingredients=list(ingredients),
+        removed_ingredients=list(removed_ingredients),
+        nutrition=nutrition,
     )
 
 
@@ -933,3 +943,379 @@ async def test_several_options_get_no_one_option_note() -> None:
     bot, _, reply, *_ = make_bot([understood("search")], FakeSearch(found(STEAK, GRILLED)))
     await bot.send(PT_FILET)
     assert not any("only one" in n.lower() for n in reply.facts()["notes"])
+
+
+# ---------------------------------------- Requirement: Ingredients from the user
+
+FRIDGE = ["chicken", "spinach", "cream"]
+
+
+async def test_listed_ingredients() -> None:
+    script = [understood("search", food_request="chicken, spinach and cream", ingredients=FRIDGE)]
+    bot, _, reply, search, _ = make_bot(script, FakeSearch(found(CACCIATORE, STIR_FRY)))
+
+    await bot.send("tengo pollo, espinaca y crema")
+
+    assert search.requests[0].ingredients == FRIDGE
+    assert all(i in search.requests[0].request for i in FRIDGE)
+    assert (await bot.state())["ingredients"] == FRIDGE
+    assert reply.facts()["ingredients"] == FRIDGE
+
+
+async def test_ingredients_are_added_to_the_running_request() -> None:
+    script = [understood("search", food_request="something for dinner", ingredients=FRIDGE)]
+    bot, _, _, search, _ = make_bot(script, FakeSearch(found(CACCIATORE, STIR_FRY)))
+
+    await bot.send("tengo pollo, espinaca y crema")
+
+    assert all(i in search.requests[0].request for i in FRIDGE)
+
+
+async def test_adding_one_more() -> None:
+    script = [
+        understood("search", food_request="chicken, spinach and cream", ingredients=FRIDGE),
+        understood("refine", food_request="chicken, spinach, cream and mushrooms",
+                   ingredients=["mushrooms"]),
+    ]  # fmt: skip
+    search = FakeSearch(found(CACCIATORE, STIR_FRY), found(LASAGNA, CAPRESE))
+    bot, *_ = make_bot(script, search)
+
+    await bot.send("tengo pollo, espinaca y crema")
+    await bot.send("e também tenho cogumelos")
+
+    assert search.requests[1].ingredients == [*FRIDGE, "mushrooms"]
+
+
+async def test_ingredients_stay_until_removed() -> None:
+    script = [
+        understood("search", food_request="chicken, spinach and cream", ingredients=FRIDGE),
+        understood("refine", [1], ["less_time"], food_request="chicken, spinach and cream"),
+        understood("refine", food_request="chicken and cream", removed_ingredients=["spinach"]),
+    ]  # fmt: skip
+    search = FakeSearch(*(found(c, STIR_FRY) for c in (CACCIATORE, LASAGNA, CAPRESE)))
+    bot, *_ = make_bot(script, search)
+
+    await bot.send("tengo pollo, espinaca y crema")
+    await bot.send("¿algo más rápido que el primero?")
+    await bot.send("ya no tengo espinaca")
+
+    assert search.requests[1].ingredients == FRIDGE
+    assert search.requests[2].ingredients == ["chicken", "cream"]
+
+
+async def test_new_topic_drops_the_ingredients() -> None:
+    script = [
+        understood("search", food_request="chicken, spinach and cream", ingredients=FRIDGE),
+        understood("search", food_request="a chocolate dessert"),
+    ]
+    search = FakeSearch(found(CACCIATORE, STIR_FRY), found(LASAGNA, CAPRESE))
+    bot, *_ = make_bot(script, search)
+
+    await bot.send("tengo pollo, espinaca y crema")
+    await bot.send("mejor un postre de chocolate")
+
+    assert search.requests[1].ingredients == []
+
+
+# ---------------------------------------- Requirement: More options
+
+
+async def test_more() -> None:
+    script = [
+        understood("search", food_request="chicken dinner", carb_level="low"),
+        understood("more", food_request="chicken dinner"),
+    ]
+    search = FakeSearch(found(CACCIATORE, LASAGNA, CAPRESE), found(TACOS, STIR_FRY))
+    bot, _, reply, search, _ = make_bot(script, search)
+
+    await bot.send("Quero um jantar com frango, pouco carboidrato")
+    turn = await bot.send_turn("mostre mais opções")
+
+    first, more = search.requests
+    assert more.request == first.request and more.constraints == first.constraints
+    assert more.exclude_ids == [1, 2, 3]
+    assert [o.id for o in turn.options] == [4, 5]
+    assert [o["title"] for o in reply.facts()["options"]] == ["Beef Tacos", "Chicken Stir Fry"]
+
+
+async def test_more_excludes_every_option_shown() -> None:
+    script = [understood("search", food_request="chicken"), understood("more"),
+              understood("more")]  # fmt: skip
+    search = FakeSearch(found(CACCIATORE, LASAGNA), found(CAPRESE, TACOS), found(STIR_FRY))
+    bot, _, _, search, _ = make_bot(script, search)
+
+    await bot.send("chicken please")
+    await bot.send("more")
+    await bot.send("more")
+
+    assert search.requests[2].exclude_ids == [1, 2, 3, 4]
+
+
+# ---------------------------------------- Requirement: Compare by what matters
+
+
+def _recipe(o: Candidate, carbs_g: float, lines: list[str], steps: int = 3) -> dict:
+    return {"id": o.id, "title": o.title, "ingredients": lines, "directions": ["x"] * steps,
+            "total_time_min": o.total_time_min, "carb_level": o.carb_level, "carbs_g": carbs_g,
+            "diet_tags": [], "cuisine": "italian", "time_is_estimated": False}  # fmt: skip
+
+
+RECIPES = {
+    1: _recipe(CACCIATORE, 12.0, ["1 chicken", "2 tomatoes", "1 c. cream"], steps=5),
+    2: _recipe(LASAGNA, 18.0, ["3 zucchini", "1 c. ricotta"], steps=4),
+    3: _recipe(CAPRESE, 6.0, ["2 tomatoes", "1 mozzarella", "basil", "oil"], steps=2),
+}
+
+
+class FullCompare(FakeCompare):
+    """compare_recipes with every allowed field, from RECIPES."""
+
+    async def __call__(self, ids: list[int]) -> dict:
+        self.calls.append(ids)
+        rows = [{"id": i, "title": RECIPES[i]["title"],
+                 "total_time_min": RECIPES[i]["total_time_min"],
+                 "carb_level": RECIPES[i]["carb_level"], "cuisine": "italian",
+                 "diet_tags": ["vegetarian"] if i == 3 else [],
+                 "n_ingredients": len(RECIPES[i]["ingredients"]),
+                 "n_steps": len(RECIPES[i]["directions"])} for i in ids]  # fmt: skip
+        return {"fields": ["total_time_min", "carb_level", "cuisine", "diet_tags",
+                           "n_ingredients", "n_steps"], "recipes": rows}  # fmt: skip
+
+
+class FakeRecipes:
+    def __init__(self) -> None:
+        self.calls: list[list[int]] = []
+
+    async def __call__(self, ids: list[int]) -> dict:
+        self.calls.append(ids)
+        return {i: RECIPES[i] for i in ids}
+
+
+class FakeNutrition:
+    def __init__(self) -> None:
+        self.calls: list[list[int]] = []
+
+    async def __call__(self, recipes: list[dict], callbacks=None) -> dict:
+        from tastyai.agents.finalize import Nutrition
+
+        self.calls.append([r["id"] for r in recipes])
+        return {r["id"]: Nutrition(calories_kcal=100 * r["id"], protein_g=10.0 * r["id"],
+                                   fat_g=5.0, carbs_g=r["carbs_g"]) for r in recipes}  # fmt: skip
+
+
+def compare_bot(script, *results):
+    understand, reply = FakeUnderstandModel(script), FakeReplyModel("Here they are.")
+    compare, recipes, nutrition = FullCompare(), FakeRecipes(), FakeNutrition()
+    deps = Deps(understand, reply, FakeSearch(*results), compare, recipes=recipes,
+                nutrition=nutrition)  # fmt: skip
+    return Orchestrator(deps), reply, compare, nutrition
+
+
+COMPARE_FIELDS = {"total_time_min", "carb_level", "carbs_g", "n_ingredients", "n_steps",
+                  "diet_tags"}  # fmt: skip
+
+
+async def test_compare_all() -> None:
+    script = [understood("search", ingredients=["chicken", "tomatoes"]), understood("compare")]
+    bot, reply, compare, nutrition = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("I have chicken and tomatoes")
+    turn = await bot.send_turn("compare them")
+
+    assert compare.calls == [[1, 2, 3]]
+    rows = turn.comparison["recipes"]
+    assert [r["id"] for r in rows] == [1, 2, 3]
+    for row in rows:
+        assert COMPARE_FIELDS <= set(row), row
+    assert [r["carbs_g"] for r in rows] == [12.0, 18.0, 6.0]
+    assert [r["ingredients_used"] for r in rows] == [["chicken", "tomatoes"], [], ["tomatoes"]]
+    assert nutrition.calls == []  # not asked
+    table = turn.reply.split("Here they are.")[0]
+    for value in ("Chicken Cacciatore", "Zucchini Lasagna", "Caprese Salad", "12 g", "2/2"):
+        assert value in table, value
+    assert reply.facts()["comparison"]["recipes"][0]["carbs_g"] == 12.0
+
+
+async def test_compare_without_listed_ingredients_has_no_ingredient_row() -> None:
+    script = [understood("search"), understood("compare")]
+    bot, *_ = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("chicken dinner")
+    turn = await bot.send_turn("compare them")
+
+    assert all("ingredients_used" not in r for r in turn.comparison["recipes"])
+
+
+async def test_compare_two() -> None:
+    script = [understood("search"), understood("compare", [1, 3])]
+    bot, _, compare, _ = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("chicken dinner")
+    turn = await bot.send_turn("compare the first and the third")
+
+    assert compare.calls == [[1, 3]]
+    assert [r["id"] for r in turn.comparison["recipes"]] == [1, 3]
+
+
+async def test_compare_at_most_three() -> None:
+    script = [understood("search"), understood("compare", [1, 2, 3, 1])]
+    bot, _, compare, _ = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("chicken dinner")
+    await bot.send("compare 1, 2, 3 and 1")
+
+    assert compare.calls == [[1, 2, 3]]
+
+
+# ---------------------------------------- Requirement: Nutrition on request
+
+
+async def test_nutrition_asked() -> None:
+    script = [understood("search"), understood("compare"), understood("compare", nutrition=True)]
+    bot, reply, compare, nutrition = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("una cena con pollo")
+    await bot.send("compáralas")
+    turn = await bot.send_turn("¿y la información nutricional?")
+
+    assert nutrition.calls == [[1, 2, 3]]  # one call, for the compared recipes
+    for row in turn.comparison["recipes"]:
+        n = row["nutrition"]
+        assert n["estimated"] is True
+        assert {"calories_kcal", "protein_g", "carbs_g", "fat_g"} <= set(n)
+        assert n["carbs_g"] == RECIPES[row["id"]]["carbs_g"]
+    assert "300 kcal" in turn.reply and "estima" in turn.reply.lower()
+    assert reply.facts()["comparison"]["recipes"][0]["nutrition"]["calories_kcal"] == 100
+
+
+async def test_nutrition_for_the_last_compared_pair() -> None:
+    script = [understood("search"), understood("compare", [1, 3]),
+              understood("compare", nutrition=True)]  # fmt: skip
+    bot, _, _, nutrition = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("chicken dinner")
+    await bot.send("compare the first and the third")
+    await bot.send("and the nutrition?")
+
+    assert nutrition.calls == [[1, 3]]
+
+
+async def test_nutrition_not_asked() -> None:
+    script = [understood("search"), understood("compare"), understood("compare", [1, 2])]
+    bot, _, _, nutrition = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("chicken dinner")
+    await bot.send("compare them")
+    await bot.send("and the first two?")
+
+    assert nutrition.calls == []
+
+
+class SchemaModel:
+    """A fake chat model with structured output: answers by schema, records the calls."""
+
+    def __init__(self, answers: dict) -> None:
+        self.answers = {k: list(v) for k, v in answers.items()}
+        self.calls: list[str] = []
+
+    def with_structured_output(self, schema, **kwargs):
+        model = self
+
+        class Bound:
+            async def ainvoke(self, messages, config=None):
+                model.calls.append(schema.__name__)
+                return model.answers[schema.__name__].pop(0)
+
+        return Bound()
+
+
+def estimates(*rows):
+    from tastyai.agents.nutrition import NutritionEstimates
+
+    return NutritionEstimates(recipes=[
+        {"id": i, "calories_kcal": kcal, "protein_g": protein, "fat_g": fat, "carbs_g": 99.0}
+        for i, kcal, protein, fat in rows
+    ])  # fmt: skip
+
+
+async def test_nutrition_reused_by_the_final_card(counting_opener, tmp_path) -> None:
+    from tastyai.agents.finalize import FormattedRecipe
+
+    understand = FakeUnderstandModel([
+        understood("search"), understood("compare", nutrition=True), understood("choose", [1]),
+    ])  # fmt: skip
+    search_model = ScriptedChatModel(script=[
+        search_call("chicken tomatoes"), submit_call([(101, "a"), (107, "b")]),
+    ])  # fmt: skip
+    card = FormattedRecipe(
+        title="Pollo", description="Un pollo.", ingredients=["x"] * 5, steps=["y"] * 2,
+        calories_kcal=999, protein_g=99, fat_g=99, carbs_g=99,
+    )  # fmt: skip
+    model = SchemaModel({
+        "NutritionEstimates": [estimates((101, 420, 35.0, 18.0), (107, 300, 28.0, 9.0))],
+        "FormattedRecipe": [card],
+    })  # fmt: skip
+
+    async with open_chat(
+        opener=counting_opener, understand_model=understand, reply_model=FakeReplyModel(),
+        search_model=search_model, format_model=model, image_generator=FakeImageBytes(),
+        images_dir=tmp_path,
+    ) as bot:  # fmt: skip
+        await bot.send("una cena con pollo")
+        compared = await bot.send_turn("compáralas, ¿y la nutrición?")
+        chosen = await bot.send_turn("me quedo con el primero")
+
+    assert model.calls == ["NutritionEstimates", "FormattedRecipe"]  # one nutrition call
+    row = compared.comparison["recipes"][0]
+    assert row["nutrition"]["calories_kcal"] == 420
+    assert row["nutrition"]["carbs_g"] == 10.0  # the recipe's label, not the model's 99
+    n = chosen.recipe.nutrition
+    assert (n.calories_kcal, n.protein_g, n.fat_g) == (420, 35.0, 18.0)
+    assert n.carbs_g == 10.0 and n.estimated
+
+
+class FakeImageBytes:
+    async def __call__(self, prompt: str) -> bytes:
+        return b"\x89PNG fake"
+
+
+async def test_estimate_nutrition_once_per_recipe(tmp_path) -> None:
+    from tastyai.agents.nutrition import NutritionCache, estimate_nutrition
+
+    recipes = [RECIPES[1], RECIPES[2]]
+    model = SchemaModel({"NutritionEstimates": [estimates((1, 500, 30.0, 20.0),
+                                                          (2, 250, 12.0, 8.0))]})  # fmt: skip
+    cache = NutritionCache(tmp_path / "nutrition.json")
+
+    first = await estimate_nutrition(model, recipes, cache)
+    again = await estimate_nutrition(model, recipes, NutritionCache(tmp_path / "nutrition.json"))
+
+    assert model.calls == ["NutritionEstimates"]  # the second time comes from the file
+    assert first == again
+    assert first[1].calories_kcal == 500 and first[1].carbs_g == 12.0  # the label
+    assert all(n.estimated for n in first.values())
+
+
+async def test_estimate_nutrition_without_a_label_uses_the_estimate() -> None:
+    from tastyai.agents.nutrition import NutritionCache, estimate_nutrition
+
+    recipe = {**RECIPES[1], "carbs_g": None}
+    model = SchemaModel({"NutritionEstimates": [estimates((1, 500, 30.0, 20.0))]})
+
+    result = await estimate_nutrition(model, [recipe], NutritionCache())
+
+    assert result[1].carbs_g == 99.0
+
+
+def test_understand_prompt_knows_ingredients_more_and_nutrition() -> None:
+    from tastyai.agents.orchestrator.understand import PROMPT
+
+    assert "`more`" in PROMPT
+    for field in ("ingredients", "removed_ingredients", "nutrition"):
+        assert f"- {field}:" in PROMPT, field
+
+
+def test_understand_prompt_says_a_dish_ingredient_isnt_a_list() -> None:
+    from tastyai.agents.orchestrator.understand import PROMPT
+
+    assert "una cena con pollo" in PROMPT and "have" in PROMPT

@@ -35,3 +35,6 @@ class RecipeSummary(BaseModel):
     carb_level: CarbLevel
     diet_tags: list[DietTag]
     score: float
+    # Only when the search listed ingredients: which of them the recipe uses, which it doesn't.
+    used_ingredients: list[str] | None = None
+    missing_ingredients: list[str] | None = None

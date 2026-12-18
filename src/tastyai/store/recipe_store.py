@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from qdrant_client import QdrantClient, models
 
 from tastyai.store.embedding import Embedder, embedding_text
+from tastyai.store.ingredients import clean_ingredients, ingredient_forms, split_used
 from tastyai.store.models import CarbLevel, Recipe, RecipeSummary
 
 DEFAULT_COLLECTION = "recipes"
@@ -19,10 +20,12 @@ INDEXED_FIELDS = {
 }
 CARB_LEVELS: tuple[CarbLevel, ...] = ("low", "medium", "high")
 
-# Full-text index on the title, for dishes the embedding model doesn't know ("filet mignon").
+# Full-text indexes: the title, for dishes the embedding model doesn't know ("filet mignon"),
+# and the ingredient lines, for "I have chicken, spinach and cream".
 TITLE_INDEX = models.TextIndexParams(
     type=models.TextIndexType.TEXT, tokenizer=models.TokenizerType.WORD, lowercase=True
 )
+TEXT_INDEXES = {"title": TITLE_INDEX, "ingredients": TITLE_INDEX}
 # Words left out of the title match: they say nothing about the dish.
 TITLE_STOPWORDS = frozenset(
     "a an the and or with without of in on for to from at by my our some any "
@@ -38,7 +41,7 @@ def ensure_collection(
     if recreate and client.collection_exists(collection):
         client.delete_collection(collection)
     if client.collection_exists(collection):
-        ensure_title_index(client, collection)
+        ensure_text_indexes(client, collection)
         return
     client.create_collection(
         collection,
@@ -48,7 +51,15 @@ def ensure_collection(
         client.create_payload_index(
             collection, field_name=field, field_schema=models.PayloadSchemaType(schema)
         )
-    ensure_title_index(client, collection)
+    ensure_text_indexes(client, collection)
+
+
+def ensure_text_indexes(client: QdrantClient, collection: str) -> None:
+    """Add the full-text indexes a collection lacks. Nothing is re-embedded."""
+    schema = client.get_collection(collection).payload_schema or {}
+    for field, params in TEXT_INDEXES.items():
+        if field not in schema:
+            client.create_payload_index(collection, field_name=field, field_schema=params)
 
 
 def ensure_title_index(client: QdrantClient, collection: str) -> None:
@@ -120,6 +131,27 @@ def _with_title(query_filter: models.Filter | None, words: list[str]) -> models.
     return models.Filter(must=must)
 
 
+def _uses(name: str) -> models.Filter:
+    """One ingredient line has the ingredient, in any of its forms ("tomato", "tomatoes")."""
+    return models.Filter(
+        should=[
+            models.FieldCondition(key="ingredients", match=models.MatchText(text=form))
+            for form in ingredient_forms(name)
+        ]
+    )
+
+
+def _with_ingredients(
+    query_filter: models.Filter | None, names: list[str], at_least: int
+) -> models.Filter:
+    """The filters, plus: the recipe uses at least `at_least` of the ingredients."""
+    must = list(query_filter.must) if query_filter is not None else []
+    return models.Filter(
+        must=must,
+        min_should=models.MinShould(conditions=[_uses(n) for n in names], min_count=at_least),
+    )
+
+
 class RecipeStore:
     """Semantic search with filters over the recipes collection. Only the MCP server uses it."""
 
@@ -138,13 +170,17 @@ class RecipeStore:
         cuisine: str | None = None,
         diet: str | None = None,
         limit: int = 5,
+        ingredients: list[str] | None = None,
     ) -> list[RecipeSummary]:
         """Recipes whose title has the query's main words first, then the semantic results.
 
-        The same filters apply to both; each list is ranked by similarity.
+        The same filters apply to both; each list is ranked by similarity. With `ingredients`
+        (English), only recipes that use at least one of them, see `_search_ingredients`.
         """
         query_filter = build_filter(max_time, carb_level, cuisine, diet)
         [vector] = self.embedder.embed([query])
+        if names := clean_ingredients(ingredients):
+            return self._search_ingredients(vector, query_filter, names, limit)
         points = []
         if words := title_words(query):
             points += self._query(vector, _with_title(query_filter, words), limit)
@@ -155,6 +191,42 @@ class RecipeStore:
         return [
             RecipeSummary.model_validate({**point.payload, "score": point.score})
             for point in list(unique.values())[:limit]
+        ]
+
+    def _search_ingredients(
+        self,
+        vector: list[float],
+        query_filter: models.Filter | None,
+        names: list[str],
+        limit: int,
+    ) -> list[RecipeSummary]:
+        """Ranked by how many of the ingredients a recipe uses, then by similarity.
+
+        One query per count, from all of them down: each returns the most similar recipes
+        that use at least that many, and once `limit` recipes are in, lower counts can't
+        reach the top any more.
+        """
+        found: dict[int, tuple[models.ScoredPoint, list[str], list[str]]] = {}
+        for at_least in range(len(names), 0, -1):
+            for point in self._query(
+                vector, _with_ingredients(query_filter, names, at_least), limit
+            ):
+                used, missing = split_used(point.payload["ingredients"], names)
+                if used:
+                    found.setdefault(point.id, (point, used, missing))
+            if len(found) >= limit:
+                break
+        ranked = sorted(found.values(), key=lambda f: (-len(f[1]), -f[0].score))
+        return [
+            RecipeSummary.model_validate(
+                {
+                    **point.payload,
+                    "score": point.score,
+                    "used_ingredients": used,
+                    "missing_ingredients": missing,
+                }  # fmt: skip
+            )
+            for point, used, missing in ranked[:limit]
         ]
 
     def _query(self, vector: list[float], query_filter: models.Filter | None, limit: int) -> list:

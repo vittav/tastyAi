@@ -111,7 +111,8 @@ def test_payload_indexes_on_real_qdrant() -> None:
         ensure_collection(client, name, 384, recreate=True)
         schema = client.get_collection(name).payload_schema
         assert {field: info.data_type.value for field, info in schema.items()} == INDEXED_FIELDS | {
-            "title": "text"
+            "title": "text",
+            "ingredients": "text",
         }
     finally:
         client.delete_collection(name)

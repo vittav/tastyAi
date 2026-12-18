@@ -1,6 +1,7 @@
 """The orchestrator: a LangGraph graph that owns the conversation state and routes each turn.
 
-start (language) -> understand -> search | compare | choose | details | other -> reply
+start (language) -> understand -> search (search, refine, more) | compare | choose | details
+| other -> reply
 """
 
 from collections.abc import Awaitable, Callable
@@ -13,7 +14,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
-from tastyai.agents.finalize import FinalRecipe, render_recipe
+from tastyai.agents.finalize import FinalRecipe, Nutrition, render_recipe
+from tastyai.agents.orchestrator.compare import MAX_COMPARED, add_recipe_facts, render_comparison
 from tastyai.agents.orchestrator.language import update_language
 from tastyai.agents.orchestrator.reply import build_facts, loosened_notes, write_reply
 from tastyai.agents.orchestrator.rules import (
@@ -25,12 +27,14 @@ from tastyai.agents.orchestrator.rules import (
 from tastyai.agents.orchestrator.state import ChatState, Option
 from tastyai.agents.orchestrator.understand import understand
 from tastyai.agents.search_models import Filters, SearchRequest, SearchResult
+from tastyai.store.ingredients import clean_ingredients, uses
 
 # Our Pydantic types in the state, allowed when the checkpoint is read back.
 CHECKPOINT_TYPES = [
     ("tastyai.agents.search_models", "Filters"),
     ("tastyai.agents.search_models", "Candidate"),
     ("tastyai.agents.search_models", "SearchResult"),
+    ("tastyai.agents.search_models", "SearchRequest"),
     ("tastyai.agents.orchestrator.state", "Option"),
     ("tastyai.agents.orchestrator.state", "Understanding"),
     ("tastyai.agents.orchestrator.state", "UnderstoodConstraints"),
@@ -43,6 +47,8 @@ SearchFn = Callable[[SearchRequest, list | None], Awaitable[SearchResult]]
 CompareFn = Callable[[list[int]], Awaitable[dict[str, Any]]]
 FinalizeFn = Callable[[Option, str, list | None], Awaitable[FinalRecipe]]
 DetailsFn = FinalizeFn  # the same card, without an image and without choosing
+RecipesFn = Callable[[list[int]], Awaitable[dict[int, dict[str, Any]]]]  # MCP get_recipe
+NutritionFn = Callable[[list[dict[str, Any]], list | None], Awaitable[dict[int, Nutrition]]]
 
 
 @dataclass
@@ -53,6 +59,8 @@ class Deps:
     compare: CompareFn  # MCP compare_recipes
     finalize: FinalizeFn | None = None  # get_recipe + format call + image; None: only confirm
     details: DetailsFn | None = None  # get_recipe + format call, no image
+    recipes: RecipesFn | None = None  # full recipes for a comparison (carb grams, ingredients)
+    nutrition: NutritionFn | None = None  # one estimate call for the compared recipes, cached
 
 
 @dataclass
@@ -61,6 +69,7 @@ class TurnResult:
     recipe: FinalRecipe | None = field(default=None)
     options: list[Option] | None = None  # the new options, when this turn searched
     details: FinalRecipe | None = None  # an option's details, when this turn showed them
+    comparison: dict[str, Any] | None = None  # the comparison, when this turn compared
     trace_id: str | None = None
     trace_url: str | None = None
 
@@ -80,6 +89,20 @@ def _invalid_note(invalid: list[int], options: list[Option]) -> str:
     )
 
 
+def _ingredients(previous: list[str], u: Any, added: list[str]) -> list[str]:
+    """Listed ingredients stay until removed; a new topic (a new search whose food request
+    names none of them) starts from the message's own."""
+    new_topic = (
+        u.intent == "search"
+        and previous
+        and not any(uses([u.food_request or ""], i) for i in previous)
+    )
+    base = [] if new_topic else list(previous)
+    removed = clean_ingredients(u.removed_ingredients)
+    kept = dict.fromkeys(base + added)
+    return [i for i in kept if not any(uses([i], r) for r in removed)]
+
+
 def build_graph(deps: Deps) -> StateGraph:
     async def start(state: ChatState) -> dict:
         shown = state.get("last_options", [])
@@ -94,6 +117,9 @@ def build_graph(deps: Deps) -> StateGraph:
             "last_options": shown,
             "chosen_id": state.get("chosen_id"),
             "details_id": state.get("details_id"),
+            "ingredients": state.get("ingredients", []),
+            "compared_ids": state.get("compared_ids", []),
+            "last_search": state.get("last_search"),
             "choices": state.get("choices", []),
             "remembered_note": None,  # only for the first reply
             # turn fields
@@ -116,22 +142,29 @@ def build_graph(deps: Deps) -> StateGraph:
             state["constraints"],
             config=config,
             food_request=state.get("request"),
+            ingredients=state["ingredients"],
         )
         update: dict = {}
         if result.constraints.cuisine and not names_a_cuisine(_message(state)):
             # a cuisine guessed from a dish name ("filet mignon" -> american) isn't asked for
             update["constraints"] = result.constraints.model_copy(update={"cuisine": None})
         new_food = result.food_request and result.food_request != state.get("request")
-        if result.intent == "other" and new_food:
+        added = clean_ingredients(result.ingredients)
+        if result.intent == "other" and (new_food or added):
             update["intent"] = "refine"  # a food preference is never "other"
-        return {"understanding": result.model_copy(update=update)}
+        return {
+            "understanding": result.model_copy(update=update),
+            "ingredients": _ingredients(state["ingredients"], result, added),
+        }
 
     def route(state: ChatState) -> str:
         intent = state["understanding"].intent
-        return "search" if intent in ("search", "refine") else intent
+        return "search" if intent in ("search", "refine", "more") else intent
 
     async def search_node(state: ChatState, config: RunnableConfig) -> dict:
         u = state["understanding"]
+        if u.intent == "more" and state.get("last_search") is not None:
+            return await _more(state, config)
         message = _message(state)
         refine = u.intent == "refine"
         meant, invalid = resolve_options(u.options, state["last_options"])
@@ -145,37 +178,71 @@ def build_graph(deps: Deps) -> StateGraph:
             )
         previous = state.get("request")
         running = u.food_request or (previous if refine and previous else message)
+        ingredients = state["ingredients"]
+        if missing := [i for i in ingredients if not uses([running], i)]:
+            running = f"{running}, with {', '.join(missing)}"  # the running request has them
         request = running if message in running else f"{running}\nLatest message: {message}"
         exclude = [o.id for o in state["options_shown"]] if refine else []
-
-        result = await deps.search(
-            SearchRequest(request=request, constraints=constraints, exclude_ids=exclude),
-            config.get("callbacks"),
+        search = SearchRequest(
+            request=request, constraints=constraints, exclude_ids=exclude, ingredients=ingredients
         )
+        update = await _search(state, search, config)
+        update["notes"] = state["notes"] + notes + update["notes"]
+        return {**update, "constraints": constraints, "request": running}
+
+    async def _more(state: ChatState, config: RunnableConfig) -> dict:
+        """The same request and filters, without any option shown so far."""
+        last = state["last_search"]
+        search = last.model_copy(update={"exclude_ids": [o.id for o in state["options_shown"]]})
+        update = await _search(state, search, config)
+        if not update["last_options"]:
+            update["notes"] = state["notes"] + [
+                "No more options were found for this request: say so and suggest changing "
+                "something (another ingredient, more time)."
+            ]
+        else:
+            update["notes"] = state["notes"] + update["notes"]
+        return update
+
+    async def _search(state: ChatState, search: SearchRequest, config: RunnableConfig) -> dict:
+        result = await deps.search(search, config.get("callbacks"))
         options = [Option(**c.model_dump()) for c in result.candidates]
         seen = {o.id for o in state["options_shown"]}
         return {
-            "constraints": constraints,
-            "request": running,
+            "last_search": search,
             "details_id": None,
             "search_result": result,
             "last_options": options,
             "options_shown": state["options_shown"] + [o for o in options if o.id not in seen],
-            "notes": state["notes"] + notes + loosened_notes(result, constraints),
+            "notes": loosened_notes(result, search.constraints),
         }
 
-    async def compare_node(state: ChatState) -> dict:
+    async def compare_node(state: ChatState, config: RunnableConfig) -> dict:
+        u = state["understanding"]
         options = state["last_options"]
-        meant, invalid = resolve_options(state["understanding"].options, options)
+        meant, invalid = resolve_options(u.options, options)
         if invalid:
             return {"notes": state["notes"] + [_invalid_note(invalid, options)]}
+        if not meant and u.nutrition and state["compared_ids"]:  # "and the nutrition?"
+            by_id = {o.id: o for o in options}
+            meant = [by_id[i] for i in state["compared_ids"] if i in by_id]
         if not meant:
             meant = options
-        if len(meant) < 2:
+        ids = list(dict.fromkeys(o.id for o in meant))[:MAX_COMPARED]
+        if len(ids) < 2:
             return {
                 "notes": state["notes"] + ["Comparing needs at least two options: ask which ones."]
             }
-        return {"comparison": await deps.compare([o.id for o in meant])}
+        comparison = await deps.compare(ids)
+        recipes = await deps.recipes(ids) if deps.recipes is not None else {}
+        comparison = add_recipe_facts(comparison, recipes, state["ingredients"])
+        if u.nutrition and deps.nutrition is not None and recipes:
+            found = [recipes[i] for i in ids if i in recipes]
+            estimates = await deps.nutrition(found, config.get("callbacks"))
+            for row in comparison["recipes"]:
+                if row.get("id") in estimates:
+                    row["nutrition"] = estimates[row["id"]].model_dump()
+        return {"comparison": comparison, "compared_ids": ids}
 
     async def choose_node(state: ChatState, config: RunnableConfig) -> dict:
         options = state["last_options"]
@@ -230,6 +297,9 @@ def build_graph(deps: Deps) -> StateGraph:
         text = await write_reply(deps.reply_model, facts, config=config)
         if state.get("details") is not None:  # the card, then the question in the reply
             text = f"{render_recipe(state['details'])}\n\n{text}"
+        if state.get("comparison") is not None:  # the table, then the answer
+            table = render_comparison(state["comparison"], state["language"])
+            text = f"{table}\n\n{text}" if table else text
         return {"messages": [AIMessage(text)], "reply_facts": facts}
 
     graph = StateGraph(ChatState)
@@ -281,6 +351,7 @@ class Orchestrator:
             state.get("final_recipe"),
             options=list(state["last_options"]) if searched else None,
             details=state.get("details"),
+            comparison=state.get("comparison"),
         )
 
     async def send(self, text: str, thread_id: str = "chat", callbacks: list | None = None) -> str:

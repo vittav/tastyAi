@@ -43,6 +43,7 @@ def build_server(store: RecipeStore) -> FastMCP:
         cuisine: Annotated[str | None, Field(description=d.CUISINE)] = None,
         diet: Annotated[str | None, Field(description=d.DIET)] = None,
         limit: Annotated[int, Field(description=d.LIMIT, ge=1)] = 5,
+        ingredients: Annotated[list[str] | None, Field(description=d.INGREDIENTS)] = None,
     ) -> list[RecipeSummary]:
         return store.search(
             query,
@@ -51,6 +52,7 @@ def build_server(store: RecipeStore) -> FastMCP:
             cuisine=cuisine,
             diet=diet,
             limit=min(limit, MAX_LIMIT),
+            ingredients=ingredients,
         )
 
     @server.tool(description=d.GET_RECIPE)
