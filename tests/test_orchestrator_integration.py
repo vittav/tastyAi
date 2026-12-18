@@ -91,6 +91,7 @@ async def test_brief_conversation_in_spanish() -> None:
 
 async def test_off_topic_in_spanish() -> None:
     async with open_chat() as bot:
-        reply = await bot.send("¿Qué tiempo hace hoy en Madrid?")
+        # a message langdetect is sure of: below 0.9 the chat would start in English
+        reply = await bot.send("Oye, ¿sabes qué tiempo va a hacer mañana en Madrid?")
         state = await bot.state()
     assert state["last_options"] == [] and detect(reply) == "es"

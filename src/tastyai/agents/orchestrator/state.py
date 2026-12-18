@@ -13,6 +13,7 @@ from tastyai.store.models import CarbLevel, DietTag
 
 Intent = Literal["search", "refine", "compare", "choose", "other"]
 RelativeChange = Literal["less_time", "less_carbs"]
+ConstraintName = Literal["max_time", "carb_level", "cuisine", "diet"]
 Cuisine = Literal[CUISINES]  # type: ignore[valid-type]
 
 
@@ -48,6 +49,11 @@ class Understanding(BaseModel):
         description='less_time for "quicker", "less time", "faster"; less_carbs for "fewer '
         'carbs", "lighter on carbs"',
     )
+    removed_constraints: list[ConstraintName] = Field(
+        default_factory=list,
+        description="Constraints the user drops in this message, e.g. carb_level for \"I don't "
+        'care about carbs today", diet for "I eat meat again"',
+    )
     options: list[int] = Field(
         default_factory=list,
         description="Positions (1 = first) of the shown options the user refers to, by "
@@ -66,6 +72,10 @@ class ChatState(TypedDict, total=False):
     options_shown: list[Option]
     last_options: list[Option]
     chosen_id: int | None
+    choices: list[dict[str, Any]]  # every recipe chosen in this chat: {"id", "title"}
+    remembered_note: str | None  # set by memory for the first reply of a new chat
+    memory_upto: int  # messages already read into the user's profile
+    choices_saved: int  # choices already saved into the user's profile
     # reset every turn
     understanding: Understanding | None
     search_result: SearchResult | None

@@ -1,17 +1,30 @@
-"""A chat session: one MCP connection for the whole chat, shared by every search."""
+"""A chat session: one MCP connection for the whole chat, shared by every search, plus memory
+(the chat saved per thread, and the user's profile loaded at the start and updated at the end).
+"""
 
+import sys
+import uuid
 from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import BaseTool
 
 from tastyai.agents.finalize import FinalRecipe, finalize_recipe
-from tastyai.agents.orchestrator.graph import Deps, Orchestrator
+from tastyai.agents.orchestrator.graph import CHECKPOINT_TYPES, Deps, Orchestrator, TurnResult
 from tastyai.agents.orchestrator.state import Option
 from tastyai.agents.search_agent import make_model, open_mcp_tools, run_search_agent
 from tastyai.agents.search_models import SearchRequest, SearchResult
+from tastyai.memory.profile import (
+    Choice,
+    ProfileUpdate,
+    merge_profile,
+    profile_defaults,
+    remembered_note,
+)
+from tastyai.memory.store import ProfileStore, normalize_user, open_checkpointer, open_profile_store
+from tastyai.memory.update import extract_update
 from tastyai.tools.image import (
     IMAGES_DIR,
     ImageGenerator,
@@ -20,6 +33,88 @@ from tastyai.tools.image import (
 )
 
 Opener = Callable[[], AbstractAsyncContextManager[dict[str, BaseTool]]]
+FORGET_COMMAND = "/forget"
+FORGOTTEN = {
+    "en": "Done: I forgot your saved preferences. Your next chat starts fresh.",
+    "es": "Listo: olvidé tus preferencias guardadas. Tu próximo chat empieza de cero.",
+    "pt": "Pronto: esqueci suas preferências salvas. Seu próximo chat começa do zero.",
+    "fr": "C'est fait : j'ai oublié vos préférences enregistrées. Le prochain chat repart de zéro.",
+    "it": "Fatto: ho dimenticato le tue preferenze salvate. La prossima chat riparte da zero.",
+    "de": "Erledigt: Ich habe deine gespeicherten Vorlieben vergessen. Der nächste Chat ist neu.",
+}
+
+
+class ChatSession:
+    """One chat (thread) of one user, on top of the orchestrator."""
+
+    def __init__(
+        self,
+        bot: Orchestrator,
+        thread_id: str,
+        user: str,
+        profiles: ProfileStore | None,
+        profile_model: Any,
+        tools: dict[str, BaseTool],
+    ) -> None:
+        self.bot, self.thread_id, self.user = bot, thread_id, user
+        self.profiles, self.profile_model, self.tools = profiles, profile_model, tools
+
+    async def state(self) -> dict[str, Any]:
+        return await self.bot.state(self.thread_id)
+
+    async def send(self, text: str, callbacks: list | None = None) -> str:
+        return (await self.send_turn(text, callbacks)).reply
+
+    async def send_turn(self, text: str, callbacks: list | None = None) -> TurnResult:
+        if text.strip().lower() == FORGET_COMMAND:
+            return await self._forget()
+        initial = None
+        if self.profiles is not None and not (await self.state()).get("messages"):
+            profile = await self.profiles.get(self.user)  # a new chat starts from the profile
+            initial = {
+                "constraints": profile_defaults(profile),
+                "remembered_note": remembered_note(profile),
+            }
+        return await self.bot.send_turn(text, self.thread_id, callbacks, initial=initial)
+
+    async def _forget(self) -> TurnResult:
+        if self.profiles is not None:
+            await self.profiles.delete(self.user)
+        state = await self.state()
+        await self._mark_saved(state)  # what was said before /forget isn't saved again
+        return TurnResult(FORGOTTEN.get(state.get("language", "en"), FORGOTTEN["en"]))
+
+    async def _mark_saved(self, state: dict[str, Any]) -> None:
+        if state.get("messages"):
+            await self.bot.mark(
+                self.thread_id,
+                {
+                    "memory_upto": len(state["messages"]),
+                    "choices_saved": len(state.get("choices", [])),
+                },
+            )
+
+    async def end(self, callbacks: list | None = None) -> None:
+        """Update the profile from what was said and chosen since the last save (one LLM call)."""
+        if self.profiles is None:
+            return
+        state = await self.state()
+        new_messages = state.get("messages", [])[state.get("memory_upto", 0) :]
+        choices = [Choice(**c) for c in state.get("choices", [])[state.get("choices_saved", 0) :]]
+        said = any(m.type == "human" for m in new_messages)
+        if not said and not choices:
+            return
+        update = ProfileUpdate()
+        if said:
+            update = await extract_update(
+                self.profile_model, new_messages, config={"callbacks": callbacks or []}
+            )
+        if update != ProfileUpdate() or choices:
+            old = await self.profiles.get(self.user)
+            new = merge_profile(old, update, choices)
+            if new != old:
+                await self.profiles.put(self.user, new)
+        await self._mark_saved(state)
 
 
 async def call_tool(tool: BaseTool, args: dict[str, Any]) -> Any:
@@ -45,16 +140,33 @@ async def open_chat(
     format_model: Any = None,
     image_generator: ImageGenerator | None = None,
     images_dir: Path = IMAGES_DIR,
-) -> AsyncIterator[Orchestrator]:
+    user: str | None = None,
+    thread_id: str | None = None,
+    checkpoints_path: Path | None = None,
+    profiles_path: Path | None = None,
+    profile_model: Any = None,
+) -> AsyncIterator[ChatSession]:
     """Open the MCP server once, close it when the chat ends.
 
-    Chat models default to OPENROUTER_MODEL and the image to IMAGE_MODEL.
+    Chat models default to OPENROUTER_MODEL and the image to IMAGE_MODEL. Without
+    `checkpoints_path` the chat lives in memory; without `profiles_path` there's no profile.
+    A missing `thread_id` starts a new chat. On the way out the user's profile is updated.
     """
     default = None
-    if None in (understand_model, reply_model, search_model, format_model):
+    needs_profile_model = profiles_path is not None and profile_model is None
+    if None in (understand_model, reply_model, search_model, format_model) or needs_profile_model:
         default = make_model()
     generate = image_generator or openrouter_image_generator()
-    async with opener() as tools:
+    async with AsyncExitStack() as stack:
+        tools = await stack.enter_async_context(opener())
+        checkpointer = None
+        if checkpoints_path is not None:
+            checkpointer = await stack.enter_async_context(
+                open_checkpointer(checkpoints_path, CHECKPOINT_TYPES)
+            )
+        profiles = None
+        if profiles_path is not None:
+            profiles = await stack.enter_async_context(open_profile_store(profiles_path))
         search_tool, compare_tool = tools["search_recipes"], tools["compare_recipes"]
         get_tool = tools["get_recipe"]
 
@@ -84,7 +196,21 @@ async def open_chat(
             )
 
         bot = Orchestrator(
-            Deps(understand_model or default, reply_model or default, search, compare, finalize)
+            Deps(understand_model or default, reply_model or default, search, compare, finalize),
+            checkpointer=checkpointer,
         )
-        bot.tools = tools  # the chat's MCP tools, e.g. for checks in tests
-        yield bot
+        session = ChatSession(
+            bot,
+            thread_id or uuid.uuid4().hex[:8],
+            normalize_user(user),
+            profiles,
+            profile_model or default,
+            tools,
+        )
+        try:
+            yield session
+        finally:
+            try:
+                await session.end()
+            except Exception as error:  # noqa: BLE001 - never lose the chat over the profile
+                print(f"  profile update failed ({type(error).__name__}: {error})", file=sys.stderr)

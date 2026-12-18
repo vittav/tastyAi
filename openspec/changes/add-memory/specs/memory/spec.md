@@ -58,3 +58,10 @@ The command `/forget` SHALL delete the user's profile and confirm it in the chat
 #### Scenario: Forget
 - **WHEN** the user types `/forget`
 - **THEN** their profile is deleted and the next chat starts with no defaults
+
+### Requirement: Dropping a constraint
+The understand step SHALL also return the constraints the user wants dropped for this chat (`removed_constraints`), and code SHALL remove them from the chat's constraints, even when they came from the profile.
+
+#### Scenario: Drop a remembered filter
+- **WHEN** the chat has `carb_level="low"` from the profile and the user says "hoy no me importan los carbohidratos"
+- **THEN** `removed_constraints` contains `carb_level` and the next search has no carb filter

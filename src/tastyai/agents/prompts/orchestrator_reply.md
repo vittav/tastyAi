@@ -17,7 +17,8 @@ What to write, depending on the facts:
   Don't list them again; refer to them by name if needed.
 - `notes`: each note is something you must tell the user (e.g. a filter had to be loosened,
   these are already the lowest-carb options, or which one they mean). Say it in your own
-  words.
+  words. A preference remembered from earlier chats gets its own sentence ("I remembered
+  you're vegetarian; tell me if that changed"), not just an adjective in the list.
 - `comparison`: answer the user's question from the comparison values only.
 - `chosen`: confirm the choice by name.
 - `final_recipe`: the full recipe card (ingredients, steps, nutrition) is shown right below

@@ -1,6 +1,13 @@
-"""Terminal chat: python -m tastyai.chat (type "exit" to quit)."""
+"""Terminal chat: python -m tastyai.chat [--user NAME] [--thread ID] (type "exit" to quit).
 
+The chat is saved after every turn in data/checkpoints.sqlite: run again with --thread to
+resume it. The user's profile (data/profiles.sqlite) is loaded at the start and updated at the
+end. Type /forget to delete it.
+"""
+
+import argparse
 import asyncio
+import functools
 import sys
 import time
 from collections.abc import Callable
@@ -10,6 +17,7 @@ from langchain_core.callbacks import UsageMetadataCallbackHandler
 
 from tastyai.agents.finalize import render_recipe
 from tastyai.agents.orchestrator.session import open_chat
+from tastyai.memory.store import CHECKPOINTS_PATH, PROFILES_PATH
 
 GREETING = "TastyAI: tell me what you'd like to eat, in any language. Type 'exit' to quit."
 
@@ -21,6 +29,10 @@ async def run_chat(
 ) -> None:
     async with open_chat_fn() as bot:
         write(GREETING)
+        if getattr(bot, "thread_id", None):
+            write(
+                f"(user {bot.user}, thread {bot.thread_id}: resume with --thread {bot.thread_id})"
+            )
         while True:
             try:
                 text = (await asyncio.to_thread(read, "\nyou> ")).strip()
@@ -42,9 +54,23 @@ async def run_chat(
             write(f"  ({time.perf_counter() - started:.1f}s, {tokens:,} tokens)")
 
 
-def main() -> None:
+def chat_options(argv: list[str] | None = None) -> dict[str, Any]:
+    parser = argparse.ArgumentParser(description="TastyAI terminal chat.")
+    parser.add_argument("--user", default="guest", help="your name, for your saved profile")
+    parser.add_argument("--thread", help="resume this chat")
+    args = parser.parse_args(argv)
+    return {"user": args.user, "thread_id": args.thread}
+
+
+def main(argv: list[str] | None = None) -> None:
+    chat = functools.partial(
+        open_chat,
+        **chat_options(argv),
+        checkpoints_path=CHECKPOINTS_PATH,
+        profiles_path=PROFILES_PATH,
+    )
     try:
-        asyncio.run(run_chat())
+        asyncio.run(run_chat(chat))
     except KeyboardInterrupt:
         sys.exit(0)
 

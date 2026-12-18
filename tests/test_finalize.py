@@ -359,7 +359,7 @@ def tab_opener(bots: dict[str, FakeTurnBot], closed: list[str]):
     names = iter(bots)
 
     @asynccontextmanager
-    async def open_fake_chat():
+    async def open_fake_chat(user: str = "guest"):
         name = next(names)
         try:
             yield bots[name]

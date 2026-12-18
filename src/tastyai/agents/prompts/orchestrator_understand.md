@@ -16,6 +16,8 @@ The user may write in any language. Fill in the structured answer:
   "baja en carbohidratos", "pouco carboidrato" → `carb_level="low"`. Vegetarian, vegan or
   gluten-free → `diet`. `max_time` only when the user gives minutes or hours ("under 30
   minutes" → 30). "Quick" without a number is not a `max_time`.
+- removed_constraints: constraints the user drops ("hoy no me importan los carbohidratos" →
+  carb_level, "any cuisine is fine" → cuisine, "I eat meat now" → diet).
 - relative_changes: `less_time` for quicker / faster / "no tengo mucho tiempo";
   `less_carbs` for fewer or less carbs.
 - options: the positions of the shown options the user refers to, by number ("the second"

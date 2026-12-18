@@ -10,9 +10,12 @@ MIN_MAX_TIME = 10
 QUICK_MINUTES = 30  # "quicker" with nothing to compare against
 
 
-def merge_constraints(current: Filters, new: UnderstoodConstraints) -> Filters:
-    """New values replace old ones; constraints not mentioned stay."""
-    return current.model_copy(update=new.model_dump(exclude_none=True))
+def merge_constraints(
+    current: Filters, new: UnderstoodConstraints, removed: Sequence[str] = ()
+) -> Filters:
+    """Removed constraints are dropped, new values replace old ones, the rest stays."""
+    update = {name: None for name in removed} | new.model_dump(exclude_none=True)
+    return current.model_copy(update=update)
 
 
 def apply_relative(
