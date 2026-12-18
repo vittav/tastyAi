@@ -100,6 +100,7 @@ Newest on top. Whenever something doesn't work like planned it goes here, and if
 | 2026-12-15 | Decision | Embeddings cost money and queries come in any language | Local multilingual model with fastembed, only ~30k recipes |
 | 2026-12-15 | Decision | Where MCP makes sense | Recipe DB behind MCP. Image generation is just a tool |
 | 2026-12-15 | Finding | First real run: 1.64M "Gathered" recipes, 1.46M after dropping thin ones, only 788k after removing duplicate titles. Almost half were duplicates | Kept the first copy of each title. Final sample is 30k (20k known cuisine, 10k "other") |
+| 2026-12-17 | Issue | The high-carb title rule dropped "Zucchini Lasagna", the brief's own example of a low-carb Italian dish | Titles that also say zucchini, cauliflower, eggplant, "low carb" or keto are kept. Spec updated to match |
 
 ## Repo layout
 
