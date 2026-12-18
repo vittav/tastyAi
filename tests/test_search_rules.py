@@ -74,6 +74,41 @@ def test_other_titles(title: str) -> None:
 @pytest.mark.parametrize(
     "title",
     [
+        "Spinach Calzone",
+        "Grilled Cheese Sandwiches",
+        "Italian Sub",
+        "Turkey Burgers",
+        "Hot Dog Buns",
+        "Buttermilk Biscuits",
+        "Blueberry Muffins",
+        "Fluffy Pancakes",
+        "Belgian Waffles",
+        "Crêpes Suzette",
+        "Pork Dumplings",
+        "Potato Gnocchi",
+        "Cheese Ravioli",
+        "Tortellini Soup",
+        "Mushroom Risotto",
+        "Creamy Polenta",
+    ],
+)
+def test_more_high_carb_titles(title: str) -> None:
+    assert is_high_carb_title(title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Hamburger Soup", "Subtle Spiced Chicken", "Submarine Steak", "Cauliflower Risotto",
+     "Keto Pancakes", "Low Carb Burger Bowl", "Zucchini Muffins"],
+)  # fmt: skip
+def test_more_lookalikes_and_low_carb_versions(title: str) -> None:
+    # "Hamburger" is ground beef in these recipes; the exception still wins over new words
+    assert not is_high_carb_title(title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
         "Zucchini Lasagna",
         "Zucchini Noodles With Pesto",
         "Cauliflower Crust Pizza",

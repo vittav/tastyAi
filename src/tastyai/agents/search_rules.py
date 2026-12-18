@@ -32,6 +32,7 @@ HIGH_CARB_TITLE_WORDS = (
     "fettucini", "penne", "ravioli", "tortellini", "gnocchi", "ziti", "rigatoni", "bread",
     "pizza", "cake", "pie", "cookie", "brownie", "muffin", "pancake", "waffle", "biscuit",
     "bun", "roll", "donut", "doughnut", "cupcake", "cobbler", "tart", "fudge", "candy",
+    "calzone", "sandwich", "sub", "burger", "crepe", "dumpling", "risotto", "polenta",
 )  # fmt: skip
 _HIGH_CARB_TITLE = re.compile(rf"\b(?:{'|'.join(HIGH_CARB_TITLE_WORDS)})(?:e?s)?\b")
 
