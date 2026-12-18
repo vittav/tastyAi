@@ -38,6 +38,7 @@ from tastyai.agents.search_models import (
     SearchRequest,
     SearchResult,
 )
+from tastyai.agents.search_rules import grounded_reason, has_time_word, is_high_carb_title
 from tastyai.store.recipe_store import CARB_LEVELS
 
 MAX_SEARCHES = 3
@@ -87,6 +88,7 @@ class _Run:
 
     def __init__(self, request: SearchRequest) -> None:
         self.given = request.constraints
+        self.time_word = has_time_word(request.request)
         self.exclude = set(request.exclude_ids)
         self.filters: Filters | None = None
         self.loosened: list[LoosenedFilter] = []
@@ -98,7 +100,7 @@ class _Run:
     def next_filters(self, model_max_time: int | None) -> Filters:
         if self.filters is None:  # first search: the given filters, plus "quick" if no time given
             filters = self.given
-            if filters.max_time is None and model_max_time is not None:
+            if filters.max_time is None and model_max_time is not None and self.time_word:
                 filters = filters.model_copy(update={"max_time": model_max_time})
             return filters
         step = loosen_once(self.filters, self.loosened)
@@ -152,7 +154,9 @@ def _tools(run: _Run, mcp_search: BaseTool) -> list[BaseTool]:
         filters = run.next_filters(max_time)
         run.filters = filters
         run.searches += 1
-        limit = min(MCP_MAX_LIMIT, RESULTS_PER_SEARCH + len(run.exclude))
+        low_carb = filters.carb_level == "low"
+        extra = RESULTS_PER_SEARCH if low_carb else 0  # room for high-carb titles dropped below
+        limit = min(MCP_MAX_LIMIT, RESULTS_PER_SEARCH + len(run.exclude) + extra)
         args = {"query": query, **filters.model_dump(exclude_none=True), "limit": limit}
         message = await mcp_search.ainvoke(
             {
@@ -168,6 +172,8 @@ def _tools(run: _Run, mcp_search: BaseTool) -> list[BaseTool]:
         results = [
             r for r in artifact["structured_content"]["result"] if r["id"] not in run.exclude
         ]
+        if low_carb:  # the carb tag misses pasta etc. that is only in the ingredient lines
+            results = [r for r in results if not is_high_carb_title(r["title"])]
         results = results[:RESULTS_PER_SEARCH]
         run.seen.update({r["id"]: r for r in results})
         return _format_results(run, filters, results)
@@ -219,7 +225,7 @@ def _result(run: _Run) -> SearchResult:
                 title=found["title"],
                 total_time_min=found["total_time_min"],
                 carb_level=found["carb_level"],
-                reason=pick.reason,
+                reason=grounded_reason(pick.reason, found),
             )
         )
     candidates = candidates[:3]
@@ -262,6 +268,7 @@ async def run_search_agent(
 
 def make_model() -> BaseChatModel:
     from langchain_openai import ChatOpenAI
+    from openai import DefaultAsyncHttpxClient
 
     missing = [v for v in ("OPENROUTER_API_KEY", "OPENROUTER_MODEL") if not os.environ.get(v)]
     if missing:
@@ -271,6 +278,9 @@ def make_model() -> BaseChatModel:
         api_key=os.environ["OPENROUTER_API_KEY"],
         base_url=OPENROUTER_BASE_URL,
         temperature=0,
+        # Own async client: langchain-openai's default one is cached for the whole process and
+        # stays tied to the first event loop, which breaks a model used on a later loop.
+        http_async_client=DefaultAsyncHttpxClient(),
     )
 
 

@@ -16,5 +16,5 @@
 
 ## 4. Check
 - [x] 4.1 All tests pass
-- [ ] 4.2 Run the CLI on "cena italiana baja en carbohidratos", "algo rápido com frango", "quick vegetarian pasta" and "a vegan dessert with no sugar" (should loosen or say nothing fits)
+- [x] 4.2 Run the CLI on "cena italiana baja en carbohidratos", "algo rápido com frango", "quick vegetarian pasta" and "a vegan dessert with no sugar" (should loosen or say nothing fits)
 - [x] 4.3 Note the tokens and time per run, and log anything weird in the README

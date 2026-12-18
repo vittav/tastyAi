@@ -11,7 +11,7 @@ from langchain_core.messages import ToolMessage
 from tastyai.agents.search_agent import MAX_SEARCHES, PROMPT, run_search_agent
 from tastyai.agents.search_models import Filters, SearchRequest, SearchResult
 
-from conftest import STORE_RECIPES, ScriptedChatModel, search_call, submit_call
+from conftest import STORE_RECIPES, ScriptedChatModel, search_call, store_recipe, submit_call
 
 pytestmark = pytest.mark.anyio
 BY_ID = {r["id"]: r for r in STORE_RECIPES}
@@ -305,3 +305,121 @@ async def test_model_that_answers_in_text_returns_an_empty_result(mcp_search) ->
     assert result.candidates == []
     assert result.searches == 1
     assert result.note
+
+
+# ---------------------------------------------------------------- Time filter needs a time word
+
+
+async def test_no_time_word_means_no_time_filter(mcp_search) -> None:
+    result, _ = await run(
+        mcp_search,
+        [search_call("italian dinner", max_time=30), submit_call([(101, "a"), (103, "b")])],
+        request="cena italiana",
+    )
+
+    assert "max_time" not in mcp_search.calls[0]
+    assert result.filters_used.max_time is None
+
+
+# ---------------------------------------------------------------- High-carb titles for low carb
+
+
+def _add_recipe(store, recipe: dict) -> None:
+    from tastyai.store.models import Recipe
+    from tastyai.store.recipe_store import load_recipes
+
+    load_recipes(store.client, store.embedder, [Recipe(**recipe)], store.collection)
+
+
+PASTA_SUPPER = store_recipe(
+    111, "Perfect Pasta Supper", "italian", 30, "low", [], ["butter", "cream", "parmesan", "ham"]
+)
+
+
+async def test_pasta_in_a_low_carb_search(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, PASTA_SUPPER)
+    assert 111 in [r.id for r in loaded_store.search("pasta supper", carb_level="low")]
+
+    result, model = await run(
+        mcp_search,
+        [search_call("pasta supper"), submit_call([(111, "pasta"), (101, "a"), (103, "b")])],
+        carb_level="low",
+        cuisine="italian",
+    )
+
+    assert "Perfect Pasta Supper" not in tool_outputs(model)[0]
+    assert [c.id for c in result.candidates] == [101, 103]
+
+
+async def test_zucchini_lasagna_in_a_low_carb_search(loaded_store, mcp_search) -> None:
+    _add_recipe(
+        loaded_store,
+        store_recipe(
+            112,
+            "Zucchini Lasagna",
+            "italian",
+            60,
+            "low",
+            ["vegetarian"],
+            ["zucchini", "ricotta", "mozzarella", "tomato sauce"],
+        ),  # fmt: skip
+    )
+
+    result, model = await run(
+        mcp_search,
+        [search_call("zucchini lasagna"), submit_call([(112, "lasagna"), (101, "a")])],
+        carb_level="low",
+        cuisine="italian",
+    )
+
+    assert "Zucchini Lasagna" in tool_outputs(model)[0]
+    assert [c.id for c in result.candidates] == [112, 101]
+
+
+async def test_high_carb_titles_are_kept_when_carbs_are_not_low(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, PASTA_SUPPER)
+
+    result, model = await run(
+        mcp_search,
+        [search_call("pasta supper"), submit_call([(111, "pasta"), (102, "spaghetti")])],
+        cuisine="italian",
+    )
+
+    assert "Perfect Pasta Supper" in tool_outputs(model)[0]
+    assert [c.id for c in result.candidates] == [111, 102]
+
+
+async def test_high_carb_titles_come_back_once_carbs_are_loosened(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, PASTA_SUPPER)
+
+    _, model = await run(
+        mcp_search,
+        [search_call("pasta supper"), search_call("pasta supper"), submit_call([])],
+        carb_level="low",
+    )
+
+    first, second = tool_outputs(model)
+    assert "Perfect Pasta Supper" not in first
+    assert "Perfect Pasta Supper" in second  # carb_level is now "medium"
+
+
+# ---------------------------------------------------------------- Reasons stick to the results
+
+
+async def test_no_sugar_request(mcp_search) -> None:
+    result, _ = await run(
+        mcp_search,
+        [search_call("vegan dessert no sugar"),
+         submit_call([(109, "Vegan and does not contain sugar."), (102, "A quick vegan dish.")])],
+        request="a vegan dessert with no sugar",
+        diet="vegan",
+    )  # fmt: skip
+
+    reasons = [c.reason for c in result.candidates]
+    assert not any("contain" in r.lower() or "sugar" in r.lower() for r in reasons)
+    assert reasons[1] == "A quick vegan dish."
+
+
+def test_prompt_says_reasons_only_use_the_results() -> None:
+    text = PROMPT.lower()
+    assert "reason" in text and "ingredient" in text
