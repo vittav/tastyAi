@@ -91,6 +91,8 @@ class ChatTabs:
             if turn.recipe.image_path:
                 path = str(Path(turn.recipe.image_path).resolve())
                 history.append({"role": "assistant", "content": {"path": path}})
+        if getattr(turn, "trace_url", None):  # under the reply, to look the turn up in Langfuse
+            history.append({"role": "assistant", "content": f"[trace]({turn.trace_url})"})
         return history
 
     async def close(self, tab_id: str) -> None:

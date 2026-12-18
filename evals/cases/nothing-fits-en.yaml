@@ -1,0 +1,8 @@
+name: nothing-fits-en
+description: English, a vegan raw beef dish - the diet is never loosened, so nothing fits
+language: en
+turns:
+  - say: I'm vegan and I would like a classic raw beef tartare for dinner
+    expect:
+      options: none
+      constraints: {diet: vegan}

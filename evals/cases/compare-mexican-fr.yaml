@@ -1,0 +1,10 @@
+name: compare-mexican-fr
+description: French, a comparison answered from the options on screen
+language: fr
+turns:
+  - say: Bonjour, je voudrais un plat mexicain pour le dîner de ce soir
+    expect:
+      options: new
+      constraints: {cuisine: mexican}
+  - say: Quelle est la différence entre la première et la deuxième recette ?
+    expect: {compare: true}

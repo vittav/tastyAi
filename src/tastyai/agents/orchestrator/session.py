@@ -2,6 +2,7 @@
 (the chat saved per thread, and the user's profile loaded at the start and updated at the end).
 """
 
+import os
 import sys
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -13,6 +14,7 @@ from langchain_core.tools import BaseTool
 
 from tastyai.agents.finalize import FinalRecipe, finalize_recipe
 from tastyai.agents.orchestrator.graph import CHECKPOINT_TYPES, Deps, Orchestrator, TurnResult
+from tastyai.agents.orchestrator.language import update_language
 from tastyai.agents.orchestrator.state import Option
 from tastyai.agents.search_agent import make_model, open_mcp_tools, run_search_agent
 from tastyai.agents.search_models import SearchRequest, SearchResult
@@ -25,6 +27,7 @@ from tastyai.memory.profile import (
 )
 from tastyai.memory.store import ProfileStore, normalize_user, open_checkpointer, open_profile_store
 from tastyai.memory.update import extract_update
+from tastyai.observability import NoTracer, Tracer, get_tracer
 from tastyai.tools.image import (
     IMAGES_DIR,
     ImageGenerator,
@@ -55,9 +58,12 @@ class ChatSession:
         profiles: ProfileStore | None,
         profile_model: Any,
         tools: dict[str, BaseTool],
+        tracer: Tracer | None = None,
     ) -> None:
         self.bot, self.thread_id, self.user = bot, thread_id, user
         self.profiles, self.profile_model, self.tools = profiles, profile_model, tools
+        self.tracer = tracer or NoTracer()
+        self.last_trace_id: str | None = None
 
     async def state(self) -> dict[str, Any]:
         return await self.bot.state(self.thread_id)
@@ -66,10 +72,31 @@ class ChatSession:
         return (await self.send_turn(text, callbacks)).reply
 
     async def send_turn(self, text: str, callbacks: list | None = None) -> TurnResult:
+        """One turn, traced: session = thread id, user = name, tag = the turn's language."""
+        state = await self.state()
+        language = update_language(
+            state.get("language_state"),
+            text,
+            ignore=[o.title for o in state.get("last_options", [])],
+        )  # the same rule the graph applies, so the tag is the language of this turn's reply
+        with self.tracer.turn(
+            session_id=self.thread_id, user_id=self.user, tags=[language.reply_code], input=text
+        ) as trace:
+            result = await self._turn(text, state, [*(callbacks or []), *trace.callbacks])
+            trace.update(output=result.reply)
+        if trace.trace_id:
+            self.last_trace_id = trace.trace_id
+            result.trace_id, result.trace_url = (
+                trace.trace_id,
+                self.tracer.trace_url(trace.trace_id),
+            )
+        return result
+
+    async def _turn(self, text: str, state: dict[str, Any], callbacks: list) -> TurnResult:
         if text.strip().lower() == FORGET_COMMAND:
             return await self._forget()
         initial = None
-        if self.profiles is not None and not (await self.state()).get("messages"):
+        if self.profiles is not None and not state.get("messages"):
             profile = await self.profiles.get(self.user)  # a new chat starts from the profile
             initial = {
                 "constraints": profile_defaults(profile),
@@ -105,10 +132,20 @@ class ChatSession:
         if not said and not choices:
             return
         update = ProfileUpdate()
-        if said:
-            update = await extract_update(
-                self.profile_model, new_messages, config={"callbacks": callbacks or []}
-            )
+        if said:  # traced in the last turn's trace (or a trace of its own when there's none)
+            with self.tracer.span(
+                "profile update",
+                trace_id=self.last_trace_id,
+                session_id=self.thread_id,
+                user_id=self.user,
+                input=[str(m.content) for m in new_messages if m.type == "human"],
+            ) as span:
+                update = await extract_update(
+                    self.profile_model,
+                    new_messages,
+                    config={"callbacks": [*(callbacks or []), *span.callbacks]},
+                )
+                span.update(output=update.model_dump(exclude_defaults=True))
         if update != ProfileUpdate() or choices:
             old = await self.profiles.get(self.user)
             new = merge_profile(old, update, choices)
@@ -145,13 +182,16 @@ async def open_chat(
     checkpoints_path: Path | None = None,
     profiles_path: Path | None = None,
     profile_model: Any = None,
+    tracer: Tracer | None = None,
 ) -> AsyncIterator[ChatSession]:
     """Open the MCP server once, close it when the chat ends.
 
     Chat models default to OPENROUTER_MODEL and the image to IMAGE_MODEL. Without
     `checkpoints_path` the chat lives in memory; without `profiles_path` there's no profile.
     A missing `thread_id` starts a new chat. On the way out the user's profile is updated.
+    `tracer` defaults to Langfuse when its keys are set (see tastyai.observability).
     """
+    tracer = tracer or get_tracer()
     default = None
     needs_profile_model = profiles_path is not None and profile_model is None
     if None in (understand_model, reply_model, search_model, format_model) or needs_profile_model:
@@ -187,11 +227,23 @@ async def open_chat(
             final = await finalize_recipe(
                 recipe, language, format_model or default, config={"callbacks": callbacks or []}
             )
-            image = await make_dish_image(recipe, generate, images_dir=images_dir)
+            with tracer.span("image", as_type="generation", input={"id": option.id}) as span:
+                image = await make_dish_image(recipe, generate, images_dir=images_dir)
+                span.update(
+                    model=None if image.cached else os.environ.get("IMAGE_MODEL"),
+                    output=str(image.path) if image.path else image.error,
+                    metadata={"cached": image.cached, "error": image.error},
+                    usage_details={"input": image.input_tokens, "output": image.output_tokens}
+                    if image.input_tokens or image.output_tokens
+                    else None,
+                    cost_details={"total": image.cost} if image.cost is not None else None,
+                )
             return final.model_copy(
                 update={
                     "image_path": str(image.path) if image.path else None,
                     "image_error": image.error,
+                    "image_cost": image.cost,
+                    "image_cached": image.cached,
                 }
             )
 
@@ -206,6 +258,7 @@ async def open_chat(
             profiles,
             profile_model or default,
             tools,
+            tracer,
         )
         try:
             yield session

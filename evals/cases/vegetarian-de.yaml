@@ -1,0 +1,8 @@
+name: vegetarian-de
+description: German, a vegetarian request with a main ingredient
+language: de
+turns:
+  - say: Hallo, ich bin Vegetarier und hätte gern ein Abendessen mit Pilzen
+    expect:
+      options: new
+      constraints: {diet: vegetarian}

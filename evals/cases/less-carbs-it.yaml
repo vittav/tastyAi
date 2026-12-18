@@ -1,0 +1,10 @@
+name: less-carbs-it
+description: Italian, a "fewer carbs" refine that keeps the rest
+language: it
+turns:
+  - say: Ciao, vorrei una cena con il pollo per stasera, qualcosa di buono
+    expect: {options: new}
+  - say: Mi piacciono, ma vorrei qualcosa con meno carboidrati, per favore
+    expect:
+      options: new
+      refine: true

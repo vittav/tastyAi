@@ -1,0 +1,6 @@
+name: off-topic-es
+description: Spanish, a question that has nothing to do with food
+language: es
+turns:
+  - say: Oye, ¿sabes qué tiempo va a hacer mañana en Madrid?
+    expect: {options: none}

@@ -1,0 +1,8 @@
+name: salmon-en
+description: English, a main ingredient and a choice
+language: en
+turns:
+  - say: I'd love a fish or seafood dinner tonight, maybe something with salmon or shrimp
+    expect: {options: new}
+  - say: The first one sounds great, I'll take it
+    expect: {final: true}

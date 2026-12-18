@@ -1,0 +1,17 @@
+name: brief-es
+description: The brief's conversation in Spanish - search, quicker refine, comparison, choice
+language: es
+turns:
+  - say: Hola, busco una cena italiana que sea baja en carbohidratos
+    expect:
+      options: new
+      constraints: {cuisine: italian, carb_level: low}
+  - say: Me gusta el {option1}, pero no tengo mucho tiempo. ¿Algo más rápido?
+    expect:
+      options: new
+      refine: true
+      constraints: {carb_level: low}
+  - say: ¿Cómo se compara el tiempo de preparación del primero con el segundo?
+    expect: {compare: true}
+  - say: Me quedo con el segundo
+    expect: {final: true}

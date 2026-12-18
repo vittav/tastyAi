@@ -61,12 +61,13 @@ class FakeUnderstandModel:
 
 
 class FakeReplyModel:
-    def __init__(self) -> None:
+    def __init__(self, reply: str | None = None) -> None:
         self.received: list[list[BaseMessage]] = []
+        self.reply = reply
 
     async def ainvoke(self, messages, config=None) -> AIMessage:
         self.received.append(list(messages))
-        return AIMessage(f"reply {len(self.received)}")
+        return AIMessage(self.reply or f"reply {len(self.received)}")
 
     def facts(self, turn: int = -1) -> dict:
         """The facts JSON the reply call got on a turn."""

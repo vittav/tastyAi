@@ -52,6 +52,8 @@ class Deps:
 class TurnResult:
     reply: str
     recipe: FinalRecipe | None = field(default=None)
+    trace_id: str | None = None
+    trace_url: str | None = None
 
 
 def _message(state: ChatState) -> str:

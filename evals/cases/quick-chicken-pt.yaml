@@ -1,0 +1,8 @@
+name: quick-chicken-pt
+description: Portuguese, a time limit given in minutes
+language: pt
+turns:
+  - say: Olá! Quero um jantar com frango que fique pronto em até 30 minutos
+    expect:
+      options: new
+      constraints: {max_time: 30}

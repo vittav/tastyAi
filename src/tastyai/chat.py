@@ -51,7 +51,8 @@ async def run_chat(
                 write("\n" + render_recipe(turn.recipe))
                 if turn.recipe.image_path:
                     write(f"\nImage: {turn.recipe.image_path}")
-            write(f"  ({time.perf_counter() - started:.1f}s, {tokens:,} tokens)")
+            trace = f", trace {turn.trace_id}" if getattr(turn, "trace_id", None) else ""
+            write(f"  ({time.perf_counter() - started:.1f}s, {tokens:,} tokens{trace})")
 
 
 def chat_options(argv: list[str] | None = None) -> dict[str, Any]:

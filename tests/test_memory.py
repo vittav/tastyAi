@@ -61,21 +61,6 @@ class FakeProfileModel:
         return str(self.received[call][-1].content)
 
 
-@pytest.fixture
-def opener(loaded_store):
-    from langchain_mcp_adapters.tools import load_mcp_tools
-    from mcp.shared.memory import create_connected_server_and_client_session
-
-    from tastyai.mcp_server.server import build_server
-
-    @asynccontextmanager
-    async def open_tools():
-        async with create_connected_server_and_client_session(build_server(loaded_store)) as s:
-            yield {t.name: t for t in await load_mcp_tools(s)}
-
-    return open_tools
-
-
 class Chat:
     """Builds chat sessions that share the same SQLite files (like restarts of the app)."""
 

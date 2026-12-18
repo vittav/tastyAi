@@ -152,6 +152,14 @@ def loaded_store(memory_client, fake_embedder, recipes_parquet):
     return RecipeStore(memory_client, fake_embedder, collection="recipes")
 
 
+@pytest.fixture
+def opener(loaded_store):
+    """Opens the MCP tools over the in-memory store, like a chat opens the real server."""
+    from tastyai.evals.fixture import in_memory_opener
+
+    return in_memory_opener(loaded_store)
+
+
 # ---------------------------------------------------------------- search agent
 
 

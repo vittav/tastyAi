@@ -119,6 +119,9 @@ class RecipeStore:
             for point in response.points
         ]
 
+    def count(self) -> int:
+        return self.client.count(self.collection).count
+
     def get(self, recipe_id: int) -> Recipe | None:
         points = self.client.retrieve(self.collection, ids=[recipe_id], with_payload=True)
         return Recipe.model_validate(points[0].payload) if points else None

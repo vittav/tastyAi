@@ -51,6 +51,8 @@ class FinalRecipe(BaseModel):
     translated: bool = Field(description="False when the English lines had to be kept")
     image_path: str | None = None
     image_error: str | None = None
+    image_cost: float | None = None  # USD, only when a new image was made
+    image_cached: bool = False
 
 
 def _messages(recipe: dict[str, Any], language: str) -> list:
