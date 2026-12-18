@@ -85,13 +85,14 @@ async def label(tmp_path: Path, client: FakeClient, items: list[LabelInput], **k
 
 
 def test_grams_to_level() -> None:
-    assert [carb_level_from_grams(g) for g in (12, 30, 60)] == ["low", "medium", "high"]
+    levels = [carb_level_from_grams(g) for g in (15, 20, 45, 60)]
+    assert levels == ["low", "medium", "medium", "high"]
 
 
-def test_thresholds_are_inclusive() -> None:
+def test_thresholds() -> None:
     assert carb_level_from_grams(0) == "low"
-    assert carb_level_from_grams(20) == "low"
-    assert carb_level_from_grams(20.5) == "medium"
+    assert carb_level_from_grams(19.9) == "low"
+    assert carb_level_from_grams(20) == "medium"
     assert carb_level_from_grams(45) == "medium"
     assert carb_level_from_grams(45.1) == "high"
 
@@ -121,7 +122,8 @@ async def test_twenty_recipes_per_call(tmp_path: Path) -> None:
 
 
 def test_prompt_asks_for_a_json_list_of_id_and_carbs_g() -> None:
-    assert "carbs_g" in PROMPT and "JSON" in PROMPT and "per serving" in PROMPT
+    assert "carbs_g" in PROMPT and "JSON" in PROMPT and "single serving" in PROMPT
+    assert "slice" in PROMPT and "bar" in PROMPT  # realistic dessert portions
     assert "{recipes}" in PROMPT
 
 

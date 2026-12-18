@@ -26,8 +26,8 @@ from tastyai.data.pipeline import OUTPUT_PATH
 from tastyai.store.models import CarbLevel
 
 BATCH_SIZE = 20
-LOW_MAX_G = 20
-MEDIUM_MAX_G = 45
+LOW_BELOW_G = 20  # "low" is strictly below 20 g
+MEDIUM_MAX_G = 45  # "medium" from 20 g up to and including 45 g
 MAX_CARBS_G = 1000  # anything above is a broken answer, not an estimate
 BUDGET_USD = 3.0
 CONCURRENCY = 8
@@ -39,7 +39,7 @@ PROMPT = (Path(__file__).parent / "prompts" / "llm_carb_labels.md").read_text(en
 
 
 def carb_level_from_grams(grams: float) -> CarbLevel:
-    if grams <= LOW_MAX_G:
+    if grams < LOW_BELOW_G:
         return "low"
     if grams <= MEDIUM_MAX_G:
         return "medium"

@@ -1,0 +1,101 @@
+## ADDED Requirements
+
+### Requirement: Conversation state
+The orchestrator SHALL be a LangGraph graph that owns the conversation state: the messages, the user's language, the current constraints (`max_time`, `carb_level`, `cuisine`, `diet`), the options shown so far and the chosen recipe. No other part of the system keeps conversation state. Within a chat, the state SHALL survive between turns.
+
+#### Scenario: State carries over
+- **WHEN** the user asked for low-carb Italian and then says "something quicker?"
+- **THEN** the next search still has `carb_level="low"` and `cuisine="italian"`
+
+### Requirement: Language
+The orchestrator SHALL detect the language of the first message with a plain function (no LLM) and reply in that language for the whole chat. It SHALL switch only when a later message of 4 or more words is clearly in another language.
+
+#### Scenario: Spanish chat
+- **WHEN** the first message is "Hola, busco una cena italiana que sea baja en carbohidratos"
+- **THEN** every reply in the chat is in Spanish
+
+#### Scenario: Short message doesn't switch
+- **WHEN** a Spanish chat gets the message "ok"
+- **THEN** the reply is still in Spanish
+
+#### Scenario: Real switch
+- **WHEN** a Spanish chat gets "Actually, can you answer in English from now on?"
+- **THEN** the replies switch to English
+
+### Requirement: Understand each message
+For each message, the orchestrator SHALL make one LLM call with structured output that returns: the intent (`search`, `refine`, `compare`, `choose` or `other`), any new constraints, any relative change ("less time", "less carbs"), and which shown option the user means, if any (first, second, by name).
+
+#### Scenario: New search
+- **WHEN** the message is "busco una cena italiana baja en carbohidratos"
+- **THEN** the intent is `search` with `cuisine="italian"` and `carb_level="low"`
+
+#### Scenario: Refine with a reference
+- **WHEN** the options are Chicken Cacciatore and Zucchini Lasagna and the message is "Me gusta el Cacciatore, pero no tengo mucho tiempo. ¿Algo más rápido?"
+- **THEN** the intent is `refine`, the relative change is "less time" and the option meant is Chicken Cacciatore
+
+#### Scenario: Compare
+- **WHEN** the message is "how does the prep time of the first compare to the second?"
+- **THEN** the intent is `compare` with the first two options
+
+#### Scenario: Choose
+- **WHEN** the message is "I'll go with the second one"
+- **THEN** the intent is `choose` with the second option
+
+### Requirement: Constraints merged in code
+Code SHALL merge new constraints into the current ones, with new values replacing old ones. Code SHALL turn relative changes into filters: "less time" sets `max_time` just under the time of the option the user means (or of the fastest option shown, if none), and never below 10; "less carbs" sets `carb_level` one step below that option's level. On a `refine`, options already shown SHALL be excluded from the new search.
+
+#### Scenario: Quicker than an option
+- **WHEN** the user means Chicken Cacciatore, which takes 60 minutes, and asks for something quicker
+- **THEN** the new search uses `max_time=59` and excludes the options already shown
+
+#### Scenario: Less carbs
+- **WHEN** the option meant is "medium" carb and the user asks for less carbs
+- **THEN** the new search uses `carb_level="low"`
+
+#### Scenario: Already lowest
+- **WHEN** the option meant is already "low" carb and the user asks for less carbs
+- **THEN** the filter stays "low" and the reply says these are already the lowest-carb options
+
+### Requirement: Routing
+The orchestrator SHALL route each turn by intent: `search` and `refine` call the search agent with the merged constraints; `compare` calls `compare_recipes` on the options meant; `choose` saves the chosen recipe and confirms it; `other` gets a short reply that steers back to finding a meal.
+
+#### Scenario: Compare doesn't search
+- **WHEN** the intent is `compare`
+- **THEN** the search agent isn't called and the answer uses `compare_recipes`
+
+#### Scenario: Choose
+- **WHEN** the intent is `choose` with the second option
+- **THEN** the state's chosen recipe is the second option's id and the reply confirms it
+
+#### Scenario: Off topic
+- **WHEN** the message is "what's the weather like?"
+- **THEN** no search runs and the reply brings the user back to meals, in their language
+
+#### Scenario: Option that doesn't exist
+- **WHEN** the user picks "the fourth one" and only 3 options were shown
+- **THEN** nothing is chosen and the reply asks which one they mean
+
+### Requirement: Reply
+The orchestrator SHALL write each reply with one LLM call, in the chat's language, using only facts from the state, the search results and the comparison (titles, times, carb levels, diets, the search agent's reasons and note). It SHALL NOT invent details about ingredients or nutrition. When the search agent loosened filters or found nothing that fits, the reply SHALL say so.
+
+#### Scenario: Options listed
+- **WHEN** a search returns 3 candidates
+- **THEN** the reply lists them with time and carb level and asks which one sounds good
+
+#### Scenario: Filters loosened
+- **WHEN** the search agent had to drop the cuisine filter
+- **THEN** the reply mentions the options aren't all from that cuisine
+
+### Requirement: One MCP connection per chat
+The orchestrator SHALL open one MCP connection when a chat starts and close it when the chat ends, and the search agent SHALL use that connection instead of starting its own server on every search.
+
+#### Scenario: Several searches, one server
+- **WHEN** a chat runs 3 searches
+- **THEN** the MCP server is started once
+
+### Requirement: Terminal chat
+The system SHALL have a terminal chat, `python -m tastyai.chat`, that runs the orchestrator turn by turn until the user types "exit".
+
+#### Scenario: Chat session
+- **WHEN** the user runs the chat and types messages
+- **THEN** each message gets a reply, and the state carries over until "exit"

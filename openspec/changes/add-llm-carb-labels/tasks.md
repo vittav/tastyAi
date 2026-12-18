@@ -12,11 +12,11 @@
 - [x] 2.6 CLI `python -m tastyai.data.llm_labels [--limit N]`
 
 ## 3. Run
-- [ ] 3.1 Run on 200 recipes, check the cost estimate and look at 20 results by hand
-- [ ] 3.2 Run on all 30k
-- [ ] 3.3 Reload Qdrant with `--recreate`
+- [x] 3.1 Run on 200 recipes, check the cost estimate and look at 20 results by hand
+- [x] 3.2 Run on all 30k
+- [x] 3.3 Reload Qdrant with `--recreate`
 
 ## 4. Check
-- [ ] 4.1 All tests pass
-- [ ] 4.2 Compare rules vs LLM labels and log the numbers in the README
-- [ ] 4.3 Run the search agent on "cena italiana baja en carbohidratos" with `--carb-level low --cuisine italian` and log what comes back
+- [x] 4.1 All tests pass
+- [x] 4.2 Compare rules vs LLM labels and log the numbers in the README
+- [x] 4.3 Run the search agent on "cena italiana baja en carbohidratos" with `--carb-level low --cuisine italian` and log what comes back

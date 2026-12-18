@@ -1,8 +1,11 @@
 You estimate the carbohydrates in home recipes. For each recipe below, estimate the grams of
-carbs **per serving**.
+carbs in **a typical single serving**.
 
-- Recipes don't list servings: assume a normal number of servings for that dish (a cake or a
-  casserole serves 8-12, a main dish 4-6, a drink or a single sandwich 1-2).
+- Recipes don't list servings: think of the portion one person would actually eat. A main
+  dish or a casserole: one plate. A soup: one bowl. A side or a sauce: one side portion.
+- For desserts and baked goods use a realistic portion: one slice of a cake or a pie, one
+  bar or square, one cookie or muffin, one cup of pudding. Don't spread a dessert over
+  more servings than it would really be cut into.
 - Count everything that has carbs: sugar, flour, pasta, rice, bread, potatoes, cake or
   pudding mixes, crackers, beans, fruit, sweetened sauces and so on. Ingredients only named
   in the lines (e.g. "12 oz. fettuccine, cooked") count too.

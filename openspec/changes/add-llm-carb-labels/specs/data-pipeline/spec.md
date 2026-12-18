@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: LLM carb labels
-Code SHALL set `carb_level` from the grams: "low" below 20 g, "medium" from 20 g up to 45 g, "high" above 45 g.
+A pipeline step SHALL estimate the grams of carbs per serving of each recipe with the model in `OPENROUTER_MODEL`, sending the title and ingredient lines of 20 recipes per call, and asking for a JSON list of `id` and `carbs_g`. Code SHALL set `carb_level` from the grams: "low" below 20 g, "medium" from 20 g up to 45 g, "high" above 45 g. The new columns `carbs_g` and `carb_source` ("llm" or "rules") SHALL be added, and the old rule label SHALL be kept as `carb_level_rules`.
 
 #### Scenario: Grams to level
 - **WHEN** the model says 15 g, 20 g, 45 g and 60 g for four recipes
