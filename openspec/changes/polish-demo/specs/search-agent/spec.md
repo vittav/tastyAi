@@ -10,3 +10,10 @@ Code SHALL drop results whose title is too generic to be a real recipe (fewer th
 #### Scenario: Short real title
 - **WHEN** a search returns "Poke Salad"
 - **THEN** it's kept
+
+### Requirement: Loosened filters stop mattering
+Once a filter has been loosened, the search agent SHALL NOT prefer results that still match it.
+
+#### Scenario: Cuisine dropped
+- **WHEN** cuisine "american" was dropped and the results include a better steak from another cuisine
+- **THEN** the better steak can be picked over the American one

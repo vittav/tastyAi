@@ -1,5 +1,5 @@
 ## 1. Look first
-- [ ] 1.1 Open the "Filet mignon, talvez" trace in Langfuse and log why only one recipe came back (filters, query, loosening)
+- [x] 1.1 Open the "Filet mignon, talvez" trace in Langfuse and log why only one recipe came back (filters, query, loosening)
 
 ## 2. Tests first
 - [ ] 2.1 One test per new scenario
@@ -13,6 +13,8 @@
 - [ ] 3.4 Replies fit the number of options
 - [ ] 3.5 Junk title rule in the search agent
 - [ ] 3.6 Web chat layout
+- [ ] 3.7 Full-text index on title and merged search in the store
+- [ ] 3.8 Prompt rules: no cuisine from a dish name, loosened filters stop mattering
 
 ## 4. Check
 - [ ] 4.1 All tests pass

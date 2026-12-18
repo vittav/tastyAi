@@ -35,3 +35,10 @@ The reply SHALL adapt to the number of options: with one option it SHALL present
 #### Scenario: One option
 - **WHEN** the search returns one candidate
 - **THEN** the reply doesn't ask which of the options the user prefers
+
+### Requirement: No cuisine guessed from a dish
+The understand step SHALL only set `cuisine` when the user names a cuisine or a country, never from a dish name.
+
+#### Scenario: Dish name only
+- **WHEN** the user says "Filet mignon, talvez"
+- **THEN** no cuisine filter is set
