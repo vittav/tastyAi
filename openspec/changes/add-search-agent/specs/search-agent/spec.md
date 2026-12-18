@@ -79,11 +79,15 @@ Code SHALL only accept a `max_time` chosen by the model when the request contain
 - **THEN** the search runs without `max_time`
 
 ### Requirement: Obvious high-carb titles are dropped for low carb
-When the search uses `carb_level="low"`, code SHALL drop results whose title has an obvious high-carb word (pasta, spaghetti, noodle, macaroni, bread, pizza, cake, pie, cookie, brownie and similar) before the model sees them, because the carb tag misses ingredients that are only in the ingredient lines.
+When the search uses `carb_level="low"`, code SHALL drop results whose title has an obvious high-carb word (pasta, spaghetti, noodle, macaroni, lasagna, bread, pizza, cake, pie, cookie, brownie and similar) before the model sees them, because the carb tag misses ingredients that are only in the ingredient lines. Titles that also say zucchini, cauliflower, eggplant, "low carb" or keto are kept.
 
 #### Scenario: Pasta in a low-carb search
 - **WHEN** a low-carb search returns "Perfect Pasta Supper"
 - **THEN** it isn't shown to the model and isn't a candidate
+
+#### Scenario: Low-carb version of a high-carb dish
+- **WHEN** a low-carb search returns "Zucchini Lasagna"
+- **THEN** it's shown to the model and can be a candidate
 
 ### Requirement: Reasons stick to what the results show
 The candidates' reasons SHALL only mention what the search results show (title, cuisine, time, carb level, diet). They SHALL NOT claim anything about ingredients the agent hasn't seen.
