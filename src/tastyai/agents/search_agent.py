@@ -228,6 +228,7 @@ def _result(run: _Run) -> SearchResult:
                 title=found["title"],
                 total_time_min=found["total_time_min"],
                 carb_level=found["carb_level"],
+                diet_tags=found["diet_tags"],
                 reason=grounded_reason(pick.reason, found),
             )
         )
@@ -288,8 +289,11 @@ def make_model() -> BaseChatModel:
 
 
 @asynccontextmanager
-async def open_mcp_search() -> AsyncIterator[BaseTool]:
-    """Start the recipe MCP server over stdio and yield its `search_recipes` tool."""
+async def open_mcp_tools() -> AsyncIterator[dict[str, BaseTool]]:
+    """Start the recipe MCP server over stdio once and yield its tools by name.
+
+    A chat opens this once and hands `search_recipes` to every search agent run.
+    """
     from langchain_mcp_adapters.tools import load_mcp_tools
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -299,7 +303,13 @@ async def open_mcp_search() -> AsyncIterator[BaseTool]:
     )
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
-        tools = {t.name: t for t in await load_mcp_tools(session)}
+        yield {t.name: t for t in await load_mcp_tools(session)}
+
+
+@asynccontextmanager
+async def open_mcp_search() -> AsyncIterator[BaseTool]:
+    """The `search_recipes` tool on its own connection (search agent CLI and tests)."""
+    async with open_mcp_tools() as tools:
         yield tools["search_recipes"]
 
 

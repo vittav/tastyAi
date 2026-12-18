@@ -8,15 +8,23 @@ The orchestrator SHALL be a LangGraph graph that owns the conversation state: th
 - **THEN** the next search still has `carb_level="low"` and `cuisine="italian"`
 
 ### Requirement: Language
-The orchestrator SHALL detect the language of the first message with a plain function (no LLM) and reply in that language for the whole chat. It SHALL switch only when a later message of 4 or more words is clearly in another language.
+The orchestrator SHALL detect the language with a plain function (no LLM), only choosing among English, Spanish, Portuguese, French, Italian and German, and reply in that language for the whole chat. English recipe titles SHALL be removed from the message before detecting. If the first message's detection is below 0.9 confidence, the language is provisional and the next message of 4 or more words sets it. After that, the language SHALL switch only on a message of 6 or more words, or after two messages in a row in the new language.
 
 #### Scenario: Spanish chat
 - **WHEN** the first message is "Hola, busco una cena italiana que sea baja en carbohidratos"
 - **THEN** every reply in the chat is in Spanish
 
+#### Scenario: Unsupported language ruled out
+- **WHEN** the first message is "I'd like a quick Mexican dinner" and the detector leans to Catalan
+- **THEN** the reply is in English
+
+#### Scenario: Unsure first message
+- **WHEN** the first message is "una cena italiana" with low confidence, and the next is "quiero algo con pollo por favor"
+- **THEN** the chat's language is Spanish from the second reply on
+
 #### Scenario: Short message doesn't switch
-- **WHEN** a Spanish chat gets the message "ok"
-- **THEN** the reply is still in Spanish
+- **WHEN** a Portuguese chat gets "Qual delas demora menos?" and it's detected as Spanish
+- **THEN** the reply is still in Portuguese
 
 #### Scenario: Real switch
 - **WHEN** a Spanish chat gets "Actually, can you answer in English from now on?"

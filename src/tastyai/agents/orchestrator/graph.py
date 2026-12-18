@@ -1,0 +1,188 @@
+"""The orchestrator: a LangGraph graph that owns the conversation state and routes each turn.
+
+start (language) -> understand -> search | compare | choose | other -> reply
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.graph import END, START, StateGraph
+
+from tastyai.agents.orchestrator.language import next_language
+from tastyai.agents.orchestrator.reply import build_facts, loosened_notes, write_reply
+from tastyai.agents.orchestrator.rules import apply_relative, merge_constraints, resolve_options
+from tastyai.agents.orchestrator.state import ChatState, Option
+from tastyai.agents.orchestrator.understand import understand
+from tastyai.agents.search_models import Filters, SearchRequest, SearchResult
+
+# Our Pydantic types in the state, allowed when the checkpoint is read back.
+CHECKPOINT_TYPES = [
+    ("tastyai.agents.search_models", "Filters"),
+    ("tastyai.agents.search_models", "Candidate"),
+    ("tastyai.agents.search_models", "SearchResult"),
+    ("tastyai.agents.orchestrator.state", "Option"),
+    ("tastyai.agents.orchestrator.state", "Understanding"),
+    ("tastyai.agents.orchestrator.state", "UnderstoodConstraints"),
+]
+
+SearchFn = Callable[[SearchRequest, list | None], Awaitable[SearchResult]]
+CompareFn = Callable[[list[int]], Awaitable[dict[str, Any]]]
+
+
+@dataclass
+class Deps:
+    understand_model: Any  # chat model with with_structured_output
+    reply_model: Any  # chat model
+    search: SearchFn  # the search agent, on the chat's MCP connection
+    compare: CompareFn  # MCP compare_recipes
+
+
+def _message(state: ChatState) -> str:
+    return str(state["messages"][-1].content)
+
+
+def _invalid_note(invalid: list[int], options: list[Option]) -> str:
+    if not options:
+        return (
+            "No options have been shown yet, so nothing can be picked: ask what they'd like to eat."
+        )
+    return (
+        f"The user referred to option {', '.join(map(str, invalid))}, but only {len(options)} "
+        "options were shown: nothing was picked. Ask which one they mean."
+    )
+
+
+def build_graph(deps: Deps) -> StateGraph:
+    async def start(state: ChatState) -> dict:
+        shown = state.get("last_options", [])
+        return {
+            "language": next_language(
+                state.get("language"), _message(state), ignore=[o.title for o in shown]
+            ),
+            "constraints": state.get("constraints", Filters()),
+            "options_shown": state.get("options_shown", []),
+            "last_options": shown,
+            "chosen_id": state.get("chosen_id"),
+            # turn fields
+            "understanding": None,
+            "search_result": None,
+            "comparison": None,
+            "chosen": None,
+            "notes": [],
+            "reply_facts": None,
+        }
+
+    async def understand_node(state: ChatState, config: RunnableConfig) -> dict:
+        result = await understand(
+            deps.understand_model,
+            _message(state),
+            state["last_options"],
+            state["messages"][:-1],
+            state["constraints"],
+            config=config,
+        )
+        return {"understanding": result}
+
+    def route(state: ChatState) -> str:
+        intent = state["understanding"].intent
+        return "search" if intent in ("search", "refine") else intent
+
+    async def search_node(state: ChatState, config: RunnableConfig) -> dict:
+        u = state["understanding"]
+        message = _message(state)
+        refine = u.intent == "refine"
+        meant, invalid = resolve_options(u.options, state["last_options"])
+        if invalid:
+            return {"notes": [_invalid_note(invalid, state["last_options"])]}
+        constraints = merge_constraints(state["constraints"], u.constraints)
+        notes: list[str] = []
+        if u.relative_changes:
+            constraints, notes = apply_relative(
+                constraints, u.relative_changes, meant[0] if meant else None, state["last_options"]
+            )
+        if refine:
+            request = f"{state.get('request') or ''}\nFollow-up: {message}".strip()
+            exclude = [o.id for o in state["options_shown"]]
+        else:
+            request, exclude = message, []
+
+        result = await deps.search(
+            SearchRequest(request=request, constraints=constraints, exclude_ids=exclude),
+            config.get("callbacks"),
+        )
+        options = [Option(**c.model_dump()) for c in result.candidates]
+        seen = {o.id for o in state["options_shown"]}
+        return {
+            "constraints": constraints,
+            "request": state.get("request") if refine else message,
+            "search_result": result,
+            "last_options": options,
+            "options_shown": state["options_shown"] + [o for o in options if o.id not in seen],
+            "notes": notes + loosened_notes(result, constraints),
+        }
+
+    async def compare_node(state: ChatState) -> dict:
+        options = state["last_options"]
+        meant, invalid = resolve_options(state["understanding"].options, options)
+        if invalid:
+            return {"notes": [_invalid_note(invalid, options)]}
+        if not meant:
+            meant = options
+        if len(meant) < 2:
+            return {"notes": ["Comparing needs at least two options: ask which ones."]}
+        return {"comparison": await deps.compare([o.id for o in meant])}
+
+    async def choose_node(state: ChatState) -> dict:
+        options = state["last_options"]
+        meant, invalid = resolve_options(state["understanding"].options, options)
+        if invalid or not options:
+            return {"notes": [_invalid_note(invalid or [1], options)]}
+        if len(meant) != 1:
+            return {"notes": ["It isn't clear which option the user picked: ask which one."]}
+        return {"chosen_id": meant[0].id, "chosen": meant[0]}
+
+    async def other_node(state: ChatState) -> dict:
+        return {}
+
+    async def reply_node(state: ChatState, config: RunnableConfig) -> dict:
+        facts = build_facts(state, _message(state))
+        text = await write_reply(deps.reply_model, facts, config=config)
+        return {"messages": [AIMessage(text)], "reply_facts": facts}
+
+    graph = StateGraph(ChatState)
+    graph.add_node("start", start)
+    graph.add_node("understand", understand_node)
+    graph.add_node("search", search_node)
+    graph.add_node("compare", compare_node)
+    graph.add_node("choose", choose_node)
+    graph.add_node("other", other_node)
+    graph.add_node("reply", reply_node)
+    graph.add_edge(START, "start")
+    graph.add_edge("start", "understand")
+    graph.add_conditional_edges("understand", route, ["search", "compare", "choose", "other"])
+    for node in ("search", "compare", "choose", "other"):
+        graph.add_edge(node, "reply")
+    graph.add_edge("reply", END)
+    return graph
+
+
+class Orchestrator:
+    """One compiled graph; the state of each chat (thread) lives in memory between turns."""
+
+    def __init__(self, deps: Deps) -> None:
+        serde = JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
+        self.graph = build_graph(deps).compile(checkpointer=MemorySaver(serde=serde))
+
+    async def send(self, text: str, thread_id: str = "chat", callbacks: list | None = None) -> str:
+        config = {"configurable": {"thread_id": thread_id}, "callbacks": callbacks or []}
+        state = await self.graph.ainvoke({"messages": [HumanMessage(text)]}, config=config)
+        return str(state["messages"][-1].content)
+
+    async def state(self, thread_id: str = "chat") -> dict[str, Any]:
+        snapshot = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})
+        return dict(snapshot.values)

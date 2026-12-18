@@ -1,0 +1,73 @@
+"""Conversation state owned by the orchestrator, and what the understand step returns."""
+
+from typing import Annotated, Any, Literal, TypedDict
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+from pydantic import BaseModel, Field
+
+from tastyai.agents.search_models import Candidate, Filters, SearchResult
+from tastyai.data.cuisine import CUISINES
+from tastyai.store.models import CarbLevel, DietTag
+
+Intent = Literal["search", "refine", "compare", "choose", "other"]
+RelativeChange = Literal["less_time", "less_carbs"]
+Cuisine = Literal[CUISINES]  # type: ignore[valid-type]
+
+
+class Option(Candidate):
+    """A recipe shown to the user (a search agent candidate)."""
+
+
+class UnderstoodConstraints(BaseModel):
+    max_time: int | None = Field(
+        default=None, ge=1, description="Maximum total minutes, only if the user gives a number"
+    )
+    carb_level: CarbLevel | None = Field(
+        default=None, description='"low" for low carb / keto, "medium", "high"'
+    )
+    cuisine: Cuisine | None = Field(default=None, description="Only if the user names a cuisine")
+    diet: DietTag | None = Field(default=None, description="Only if the user asks for one")
+
+
+class Understanding(BaseModel):
+    """What one user message means."""
+
+    intent: Intent = Field(
+        description="search: a new request for food. refine: change the current options "
+        "(quicker, less carbs, something else like this). compare: a question about the "
+        "options shown. choose: the user picks one option. other: anything else."
+    )
+    constraints: UnderstoodConstraints = Field(
+        default_factory=UnderstoodConstraints,
+        description="Only constraints stated in THIS message; leave the rest empty",
+    )
+    relative_changes: list[RelativeChange] = Field(
+        default_factory=list,
+        description='less_time for "quicker", "less time", "faster"; less_carbs for "fewer '
+        'carbs", "lighter on carbs"',
+    )
+    options: list[int] = Field(
+        default_factory=list,
+        description="Positions (1 = first) of the shown options the user refers to, by "
+        "position or by name. Empty if none. Use the number the user said even if there "
+        "is no such option.",
+    )
+
+
+class ChatState(TypedDict, total=False):
+    # kept for the whole chat
+    messages: Annotated[list[AnyMessage], add_messages]
+    language: str
+    constraints: Filters
+    request: str  # the message that started the current search, for follow-ups
+    options_shown: list[Option]
+    last_options: list[Option]
+    chosen_id: int | None
+    # reset every turn
+    understanding: Understanding | None
+    search_result: SearchResult | None
+    comparison: dict[str, Any] | None
+    chosen: Option | None
+    notes: list[str]
+    reply_facts: dict[str, Any] | None

@@ -29,6 +29,7 @@ class Candidate(BaseModel):
     title: str
     total_time_min: int
     carb_level: CarbLevel
+    diet_tags: list[DietTag] = Field(default_factory=list)
     reason: str = Field(description="One line, in English, on why it fits")
 
 
