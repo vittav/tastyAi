@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Classify carb level
-The pipeline SHALL set `carb_level` to "low", "medium" or "high" by counting how many `NER` items are high-carb. An item counts when its last word, in singular form, is in the high-carb list (pasta, spaghetti, noodle, macaroni, flour, sugar, rice, potato, bread, tortilla, crust, cereal, syrup, honey, oat, mix, cake, cookie, cracker, chip, wafer, marshmallow, chocolate, candy, jam, jelly, frosting and similar), or when it contains "condensed milk". Matching on the last word avoids things like "sugar snap peas" or "rice vinegar".
+The pipeline SHALL set `carb_level` to "low", "medium" or "high" by counting how many `NER` items are high-carb. An item counts when its last word, in singular form, is a starch, flour, sugar, sweet or mix (full list in `carbs.py`), or when it contains "condensed milk". Using the last word avoids things like "sugar snap peas" or "rice vinegar".
 
 #### Scenario: No high-carb ingredients
 - **WHEN** no `NER` item counts as high-carb

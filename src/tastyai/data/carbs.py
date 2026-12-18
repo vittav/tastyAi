@@ -43,26 +43,41 @@ HIGH_CARB = {
     "oat",
     "oatmeal",
     "bisquick",
+    # sweet and processed items (fix-carb-rule)
+    "mix",
+    "cake",
+    "cookie",
+    "chip",
+    "wafer",
+    "marshmallow",
+    "chocolate",
+    "candy",
+    "jam",
+    "jelly",
+    "frosting",
 }
+# Counted wherever they appear in the item, even though their last word isn't high-carb.
+HIGH_CARB_PHRASES = ("condensed milk",)
 
 
-def singular(word: str) -> str:
-    if word in HIGH_CARB or word.endswith("ss"):
-        return word
-    if word.endswith("ies"):
-        return word[:-3] + "y"
-    if word.endswith("oes"):
-        return word[:-2]
-    if word.endswith(("ches", "shes", "xes")):
-        return word[:-2]
-    if word.endswith("s"):
-        return word[:-1]
-    return word
+def singular_forms(word: str) -> set[str]:
+    """The word plus its possible singular forms ("cookies" -> "cookie", "candies" -> "candy")."""
+    forms = {word}
+    if word.endswith("s") and not word.endswith("ss"):
+        forms.add(word[:-1])
+        if word.endswith("ies"):
+            forms.add(word[:-3] + "y")
+        if word.endswith(("oes", "ches", "shes", "xes")):
+            forms.add(word[:-2])
+    return forms
 
 
 def is_high_carb(item: str) -> bool:
-    words = normalize(item).split()
-    return bool(words) and singular(words[-1]) in HIGH_CARB
+    text = normalize(item)
+    if any(phrase in text for phrase in HIGH_CARB_PHRASES):
+        return True
+    words = text.split()
+    return bool(words) and not singular_forms(words[-1]).isdisjoint(HIGH_CARB)
 
 
 def carb_level(ner: list[str]) -> CarbLevel:

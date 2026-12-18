@@ -1,5 +1,7 @@
 """Requirement: Classify carb level."""
 
+import pytest
+
 from tastyai.data.carbs import carb_level
 
 
@@ -28,3 +30,43 @@ def test_pie_shell_counts() -> None:
 
 def test_plurals_are_singularized() -> None:
     assert carb_level(["potatoes", "egg noodles"]) == "high"
+
+
+def test_cake_mix_desserts() -> None:
+    assert carb_level(["chocolate cake mix", "sweetened condensed milk"]) == "high"
+
+
+def test_condensed_milk_counts_although_last_word_is_milk() -> None:
+    assert carb_level(["condensed milk"]) == "medium"
+    assert carb_level(["Eagle Brand sweetened condensed milk"]) == "medium"
+    assert carb_level(["evaporated milk", "milk"]) == "low"
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "brownie mix",
+        "yellow cake mix",
+        "angel food cake",
+        "chocolate cookies",
+        "graham crackers",
+        "chocolate chips",
+        "tortilla chips",
+        "vanilla wafers",
+        "miniature marshmallows",
+        "semisweet chocolate",
+        "candies",
+        "strawberry jam",
+        "grape jelly",
+        "pepper jellies",
+        "vanilla frosting",
+    ],
+)
+def test_sweet_and_processed_items_count(item: str) -> None:
+    assert carb_level([item]) == "medium", item
+
+
+def test_new_words_still_match_on_the_last_word_only() -> None:
+    assert carb_level(["chocolate syrup"]) == "medium"  # "syrup" counts, once
+    assert carb_level(["cake flour"]) == "medium"  # "flour" counts, once
+    assert carb_level(["chipotle peppers", "cookie cutter"]) == "low"
