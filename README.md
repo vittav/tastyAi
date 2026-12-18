@@ -2,6 +2,10 @@
 
 A meal recommendation assistant you can talk to in any language. You tell it what you want to eat, it suggests 2-3 recipes, you can keep asking things like "something quicker?" or "which one has less carbs?", and when you pick one you get the full recipe and an image of the dish, all in your language.
 
+Demo video: https://drive.google.com/drive/folders/1yi5IfT3EjoKZidyjn7s8exRrOk0WASmI?usp=sharing
+
+Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
+
 ## Architecture
 
 ```mermaid
