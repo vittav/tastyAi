@@ -383,20 +383,65 @@ def test_model_prices_registered_once() -> None:
 
     class Models:
         def list(self, page=1, limit=100):
-            data = existing + [SimpleNamespace(**c) for c in created]
+            data = existing + [SimpleNamespace(**c, prices=_prices(c)) for c in created]
             return SimpleNamespace(data=data, meta=SimpleNamespace(total_pages=1))
 
         def create(self, **kwargs):
             created.append(kwargs)
 
     client = SimpleNamespace(api=SimpleNamespace(models=Models()))
-    ensure_model_prices(client, {"gpt-4o-mini": (0.15, 0.60)})
-    ensure_model_prices(client, {"gpt-4o-mini": (0.15, 0.60)})  # already there: nothing new
+    ensure_model_prices(client, {"gpt-4o-mini": (0.15, 0.60, 0.075)})
+    ensure_model_prices(client, {"gpt-4o-mini": (0.15, 0.60, 0.075)})  # already there
 
     [model] = created
     assert model["model_name"] == "openai/gpt-4o-mini" and model["unit"] == "TOKENS"
-    assert model["input_price"] == pytest.approx(0.15e-6)
-    assert model["output_price"] == pytest.approx(0.60e-6)
+    [tier] = model["pricing_tiers"]
+    assert tier.is_default
+    assert tier.prices["input"] == pytest.approx(0.15e-6)
+    assert tier.prices["output"] == pytest.approx(0.60e-6)
+    assert tier.prices["input_cache_read"] == pytest.approx(0.075e-6)
     import re
 
     assert re.match(model["match_pattern"], "openai/gpt-4o-mini")
+
+
+def _prices(created: dict) -> dict:
+    from types import SimpleNamespace
+
+    [tier] = created["pricing_tiers"]
+    return {k: SimpleNamespace(price=v) for k, v in tier.prices.items()}
+
+
+def test_model_price_without_cache_reads_is_replaced() -> None:
+    """A price added before cached input had its own price: cached tokens were free in
+    Langfuse, so its costs didn't match the chat API's."""
+    from types import SimpleNamespace
+
+    from tastyai.observability import ensure_model_prices
+
+    old = SimpleNamespace(id="m1", model_name="openai/gpt-4o-mini",
+                          prices={"input": SimpleNamespace(price=0.15e-6),
+                                  "output": SimpleNamespace(price=0.6e-6)})  # fmt: skip
+    calls: list = []
+
+    class Models:
+        def list(self, page=1, limit=100):
+            return SimpleNamespace(data=[old], meta=SimpleNamespace(total_pages=1))
+
+        def delete(self, id):
+            calls.append(("delete", id))
+
+        def create(self, **kwargs):
+            calls.append(("create", kwargs["model_name"]))
+
+    ensure_model_prices(SimpleNamespace(api=SimpleNamespace(models=Models())),
+                        {"gpt-4o-mini": (0.15, 0.60, 0.075)})  # fmt: skip
+    assert calls == [("delete", "m1"), ("create", "openai/gpt-4o-mini")]
+
+
+def test_cached_input_costs_less() -> None:
+    from tastyai.observability import turn_cost
+
+    usage = {"openai/gpt-4o-mini": {"input_tokens": 1_000_000, "output_tokens": 0,
+                                    "input_token_details": {"cache_read": 400_000}}}  # fmt: skip
+    assert turn_cost(usage) == pytest.approx(0.6 * 0.15 + 0.4 * 0.075)

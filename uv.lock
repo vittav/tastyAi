@@ -2884,6 +2884,7 @@ name = "tastyai"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "fastapi" },
     { name = "fastembed" },
     { name = "gradio" },
     { name = "huggingface-hub" },
@@ -2899,6 +2900,7 @@ dependencies = [
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "qdrant-client" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -2909,6 +2911,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "fastapi", specifier = ">=0.168.3" },
     { name = "fastembed", specifier = ">=0.10.0" },
     { name = "gradio", specifier = ">=6.34.0" },
     { name = "huggingface-hub", specifier = ">=2.7.0" },
@@ -2924,6 +2927,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "qdrant-client", specifier = ">=1.20.1" },
+    { name = "uvicorn", specifier = ">=0.58.0" },
 ]
 
 [package.metadata.requires-dev]

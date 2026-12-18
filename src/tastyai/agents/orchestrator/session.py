@@ -65,6 +65,7 @@ class ChatSession:
         self.profiles, self.profile_model, self.tools = profiles, profile_model, tools
         self.tracer = tracer or NoTracer()
         self.last_trace_id: str | None = None
+        self.remembered: dict[str, Any] | None = None  # what the profile applied this turn
 
     async def state(self) -> dict[str, Any]:
         return await self.bot.state(self.thread_id)
@@ -94,15 +95,15 @@ class ChatSession:
         return result
 
     async def _turn(self, text: str, state: dict[str, Any], callbacks: list) -> TurnResult:
+        self.remembered = None
         if text.strip().lower() == FORGET_COMMAND:
             return await self._forget()
         initial = None
         if self.profiles is not None and not state.get("messages"):
             profile = await self.profiles.get(self.user)  # a new chat starts from the profile
-            initial = {
-                "constraints": profile_defaults(profile),
-                "remembered_note": remembered_note(profile),
-            }
+            defaults = profile_defaults(profile)
+            initial = {"constraints": defaults, "remembered_note": remembered_note(profile)}
+            self.remembered = defaults.model_dump(exclude_none=True) or None
         return await self.bot.send_turn(text, self.thread_id, callbacks, initial=initial)
 
     async def _forget(self) -> TurnResult:
@@ -111,6 +112,19 @@ class ChatSession:
         state = await self.state()
         await self._mark_saved(state)  # what was said before /forget isn't saved again
         return TurnResult(FORGOTTEN.get(state.get("language", "en"), FORGOTTEN["en"]))
+
+    async def recipes(self, ids: list[int]) -> dict[int, dict[str, Any]]:
+        """Full recipes by id, through the MCP server (missing ids are left out)."""
+        found = {}
+        for recipe_id in dict.fromkeys(ids):
+            recipe = await call_tool(self.tools["get_recipe"], {"id": recipe_id})
+            if isinstance(recipe, dict) and "error" not in recipe:
+                found[recipe_id] = recipe
+        return found
+
+    async def drop_unsaved(self) -> None:
+        """After the profile is forgotten elsewhere: what was said so far isn't saved again."""
+        await self._mark_saved(await self.state())
 
     async def _mark_saved(self, state: dict[str, Any]) -> None:
         if state.get("messages"):

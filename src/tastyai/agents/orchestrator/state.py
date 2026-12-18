@@ -108,6 +108,8 @@ class ChatState(TypedDict, total=False):
     ingredients: list[str]  # what the user has, in English, until removed or a new topic
     compared_ids: list[int]  # the options compared last (nutrition is asked about them)
     last_search: SearchRequest | None  # what the last search sent ("more" sends it again)
+    latest_comparison: dict[str, Any] | None  # the last comparison, until a new search
+    latest_recipe: Any  # FinalRecipe | None: the last recipe chosen
     details_id: int | None  # the option whose details were shown last
     options_shown: list[Option]
     last_options: list[Option]

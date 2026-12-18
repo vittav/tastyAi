@@ -22,9 +22,7 @@ from tastyai.evals.cases import CASES_DIR, Case, CaseError, fill_message, load_c
 from tastyai.evals.checks import TurnRecord, run_checks
 from tastyai.evals.judge import judge_case, judge_turn
 from tastyai.evals.report import CaseResult, combine_runs, exit_code, render
-from tastyai.observability import PRICES, NoTracer, Tracer
-
-DEFAULT_PRICE = PRICES["gpt-4o-mini"]
+from tastyai.observability import NoTracer, Tracer, turn_cost
 
 OpenSession = Callable[[Case, int], AbstractAsyncContextManager[Any]]
 
@@ -41,16 +39,6 @@ class SuiteResult:
     stopped: str | None = None
     cost: float = 0.0
     seconds: float = 0.0
-
-
-def turn_cost(usage_metadata: dict[str, dict[str, Any]]) -> float:
-    """USD for the LLM calls recorded by a UsageMetadataCallbackHandler."""
-    total = 0.0
-    for model, usage in usage_metadata.items():
-        price = next((p for name, p in PRICES.items() if name in model), DEFAULT_PRICE)
-        total += usage.get("input_tokens", 0) * price[0] / 1e6
-        total += usage.get("output_tokens", 0) * price[1] / 1e6
-    return total
 
 
 async def _get_recipes(session: Any, ids: list[int]) -> dict[int, dict[str, Any] | None]:

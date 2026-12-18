@@ -65,13 +65,14 @@ class Deps:
 
 @dataclass
 class TurnResult:
-    reply: str
+    reply: str  # what a text chat shows: the table or card (if any), then the model's reply
     recipe: FinalRecipe | None = field(default=None)
     options: list[Option] | None = None  # the new options, when this turn searched
     details: FinalRecipe | None = None  # an option's details, when this turn showed them
     comparison: dict[str, Any] | None = None  # the comparison, when this turn compared
     trace_id: str | None = None
     trace_url: str | None = None
+    text: str | None = None  # the model's reply alone (a page renders the parts itself)
 
 
 def _message(state: ChatState) -> str:
@@ -87,6 +88,16 @@ def _invalid_note(invalid: list[int], options: list[Option]) -> str:
         f"The user referred to option {', '.join(map(str, invalid))}, but only {len(options)} "
         "options were shown: nothing was picked. Ask which one they mean."
     )
+
+
+def with_rendered_parts(state: ChatState, text: str) -> str:
+    """For a text chat: the details card or the comparison table, then the reply."""
+    if state.get("details") is not None:
+        text = f"{render_recipe(state['details'])}\n\n{text}"
+    if state.get("comparison") is not None:
+        table = render_comparison(state["comparison"], state["language"])
+        text = f"{table}\n\n{text}" if table else text
+    return text
 
 
 def _ingredients(previous: list[str], u: Any, added: list[str]) -> list[str]:
@@ -120,6 +131,8 @@ def build_graph(deps: Deps) -> StateGraph:
             "ingredients": state.get("ingredients", []),
             "compared_ids": state.get("compared_ids", []),
             "last_search": state.get("last_search"),
+            "latest_comparison": state.get("latest_comparison"),
+            "latest_recipe": state.get("latest_recipe"),
             "choices": state.get("choices", []),
             "remembered_note": None,  # only for the first reply
             # turn fields
@@ -210,6 +223,7 @@ def build_graph(deps: Deps) -> StateGraph:
         seen = {o.id for o in state["options_shown"]}
         return {
             "last_search": search,
+            "latest_comparison": None,  # a comparison of older options is stale
             "details_id": None,
             "search_result": result,
             "last_options": options,
@@ -242,7 +256,7 @@ def build_graph(deps: Deps) -> StateGraph:
             for row in comparison["recipes"]:
                 if row.get("id") in estimates:
                     row["nutrition"] = estimates[row["id"]].model_dump()
-        return {"comparison": comparison, "compared_ids": ids}
+        return {"comparison": comparison, "compared_ids": ids, "latest_comparison": comparison}
 
     async def choose_node(state: ChatState, config: RunnableConfig) -> dict:
         options = state["last_options"]
@@ -267,6 +281,7 @@ def build_graph(deps: Deps) -> StateGraph:
         if deps.finalize is not None:
             recipe = await deps.finalize(chosen, state["language"], config.get("callbacks"))
             update["final_recipe"] = recipe
+            update["latest_recipe"] = recipe
             if recipe.image_error:
                 update["notes"] = state["notes"] + [
                     "The image of the dish couldn't be made: say so briefly."
@@ -295,11 +310,6 @@ def build_graph(deps: Deps) -> StateGraph:
     async def reply_node(state: ChatState, config: RunnableConfig) -> dict:
         facts = build_facts(state, _message(state))
         text = await write_reply(deps.reply_model, facts, config=config)
-        if state.get("details") is not None:  # the card, then the question in the reply
-            text = f"{render_recipe(state['details'])}\n\n{text}"
-        if state.get("comparison") is not None:  # the table, then the answer
-            table = render_comparison(state["comparison"], state["language"])
-            text = f"{table}\n\n{text}" if table else text
         return {"messages": [AIMessage(text)], "reply_facts": facts}
 
     graph = StateGraph(ChatState)
@@ -346,12 +356,14 @@ class Orchestrator:
         inputs = {**(initial or {}), "messages": [HumanMessage(text)]}
         state = await self.graph.ainvoke(inputs, config=config)
         searched = state.get("search_result") is not None
+        text = str(state["messages"][-1].content)
         return TurnResult(
-            str(state["messages"][-1].content),
+            with_rendered_parts(state, text),
             state.get("final_recipe"),
             options=list(state["last_options"]) if searched else None,
             details=state.get("details"),
             comparison=state.get("comparison"),
+            text=text,
         )
 
     async def send(self, text: str, thread_id: str = "chat", callbacks: list | None = None) -> str:

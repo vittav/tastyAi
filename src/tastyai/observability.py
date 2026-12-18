@@ -15,7 +15,22 @@ log = logging.getLogger("tastyai.observability")
 # USD per million tokens (input, output) for the chat models we use through OpenRouter. The eval
 # suite estimates costs from it, and Langfuse gets the same prices for OpenRouter's model names
 # ("openai/gpt-4o-mini"), which its built-in list doesn't match.
-PRICES = {"gpt-4o-mini": (0.15, 0.60)}
+# Cached input (OpenAI's prompt caching) has its own, lower price: (input, output, cache read).
+PRICES = {"gpt-4o-mini": (0.15, 0.60, 0.075)}
+DEFAULT_PRICE = PRICES["gpt-4o-mini"]
+
+
+def turn_cost(usage_metadata: Mapping[str, Mapping[str, Any]]) -> float:
+    """USD for the LLM calls recorded by a UsageMetadataCallbackHandler (same prices as the
+    ones Langfuse gets)."""
+    total = 0.0
+    for model, usage in usage_metadata.items():
+        price = next((p for name, p in PRICES.items() if name in model), DEFAULT_PRICE)
+        cached = (usage.get("input_token_details") or {}).get("cache_read", 0) or 0
+        total += (usage.get("input_tokens", 0) - cached) * price[0] / 1e6
+        total += cached * price[2] / 1e6
+        total += usage.get("output_tokens", 0) * price[1] / 1e6
+    return total
 
 
 class Span(Protocol):
@@ -209,8 +224,13 @@ def make_tracer(
     return LangfuseTracer(client)
 
 
-def ensure_model_prices(client: Any, prices: Mapping[str, tuple[float, float]] = PRICES) -> None:
-    """Adds an "openai/<model>" price to the Langfuse project when there's none yet."""
+def ensure_model_prices(
+    client: Any, prices: Mapping[str, tuple[float, float, float]] = PRICES
+) -> None:
+    """Adds an "openai/<model>" price to the Langfuse project when there's none yet, and
+    replaces one added before cached input had its own price."""
+    from langfuse.api.commons.types.pricing_tier_input import PricingTierInput
+
     models, page = [], 1
     while True:
         result = client.api.models.list(page=page, limit=100)
@@ -218,18 +238,32 @@ def ensure_model_prices(client: Any, prices: Mapping[str, tuple[float, float]] =
         if page >= (getattr(result.meta, "total_pages", 1) or 1):
             break
         page += 1
-    names = {m.model_name for m in models}
-    for model, (input_price, output_price) in prices.items():
+    by_name = {m.model_name: m for m in models}
+    for model, (input_price, output_price, cache_price) in prices.items():
         name = f"openai/{model}"
-        if name not in names:
-            client.api.models.create(
-                model_name=name,
-                match_pattern=f"(?i)^openai/{model}$",
-                unit="TOKENS",
-                input_price=input_price / 1e6,
-                output_price=output_price / 1e6,
-            )
-            log.info("added the %s price to Langfuse", name)
+        existing = by_name.get(name)
+        if existing is not None and "input_cache_read" in (getattr(existing, "prices", {}) or {}):
+            continue
+        if existing is not None:
+            client.api.models.delete(id=existing.id)
+        tier = PricingTierInput(
+            name="Standard",
+            is_default=True,
+            priority=0,
+            conditions=[],
+            prices={
+                "input": input_price / 1e6,
+                "output": output_price / 1e6,
+                "input_cache_read": cache_price / 1e6,
+            },
+        )
+        client.api.models.create(
+            model_name=name,
+            match_pattern=f"(?i)^openai/{model}$",
+            unit="TOKENS",
+            pricing_tiers=[tier],
+        )
+        log.info("added the %s price to Langfuse", name)
 
 
 @cache
