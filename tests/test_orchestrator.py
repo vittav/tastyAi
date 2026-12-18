@@ -338,6 +338,19 @@ async def test_understanding_schema_has_the_spec_fields() -> None:
         understood("order_pizza")
 
 
+def test_relative_changes_as_a_dict_or_a_word() -> None:
+    # gpt-4o-mini sometimes sends {"less_time": true} after a "no tengo mucho tiempo" turn
+    as_dict = Understanding(intent="compare", relative_changes={"less_time": True,
+                                                                "less_carbs": False})  # fmt: skip
+    assert as_dict.relative_changes == ["less_time"]
+    assert Understanding(intent="refine", relative_changes="less_carbs").relative_changes == [
+        "less_carbs"
+    ]
+    assert Understanding(intent="compare", relative_changes=None).relative_changes == []
+    with pytest.raises(ValueError):
+        Understanding(intent="refine", relative_changes={"more_spice": True})
+
+
 # ---------------------------------------- Requirement: Constraints merged in code
 
 
@@ -505,20 +518,48 @@ async def test_options_listed() -> None:
     search = FakeSearch(found(CACCIATORE, LASAGNA, CAPRESE, cuisine="italian", carb_level="low"))
     bot, _, reply, *_ = make_bot([LOW_ITALIAN], search)
 
-    text = await bot.send(SPANISH_FIRST)
+    turn = await bot.send_turn(SPANISH_FIRST)
 
+    assert turn.text == "reply 1"  # what the web page shows under the strips
+    assert [o.title for o in turn.options] == [
+        "Chicken Cacciatore", "Zucchini Lasagna", "Caprese Salad",
+    ]  # fmt: skip
+    table, text = turn.reply.split("\n\n")  # the terminal chat: a table above the reply
     assert text == "reply 1"
+    rows = [line for line in table.splitlines() if line.startswith("| ")]
+    assert rows[0].startswith("|") and "Tiempo" in rows[0] and "Carbohidratos" in rows[0]
+    for row, (title, time) in zip(
+        rows[1:],
+        [("Chicken Cacciatore", 60), ("Zucchini Lasagna", 50), ("Caprese Salad", 10)],
+        strict=True,
+    ):
+        assert title in row and f"{time} min" in row and "bajo" in row, row
     facts = reply.facts()
-    assert [
-        (o["position"], o["title"], o["total_time_min"], o["carb_level"]) for o in facts["options"]
-    ] == [
-        (1, "Chicken Cacciatore", 60, "low"),
-        (2, "Zucchini Lasagna", 50, "low"),
-        (3, "Caprese Salad", 10, "low"),
-    ]
+    assert [o["position"] for o in facts["options"]] == [1, 2, 3]
+    assert not any(
+        {"title", "total_time_min", "carb_level", "reason"} & set(o) for o in facts["options"]
+    )  # drawn by code: nothing for the reply to list
     system = reply.system().lower()
-    assert "time" in system and "carb" in system and "which one" in system
+    assert "one sentence" in system and "which one" in system
     assert "ingredients" in system  # don't invent ingredients or nutrition
+
+
+async def test_options_table_shows_listed_ingredients() -> None:
+    chicken = cand(1, "Chicken Cacciatore", 60, "low").model_copy(
+        update={"used_ingredients": ["chicken"], "missing_ingredients": ["tomatoes"]}
+    )
+    script = [understood("search", ingredients=["chicken", "tomatoes"])]
+    bot, *_ = make_bot(script, FakeSearch(found(chicken)))
+
+    turn = await bot.send_turn("I have chicken and tomatoes")
+
+    assert "1/2 (chicken)" in turn.reply
+
+
+async def test_no_table_without_options() -> None:
+    bot, *_ = make_bot([LOW_ITALIAN], FakeSearch(found(note="Nothing fit well.")))
+    turn = await bot.send_turn(SPANISH_FIRST)
+    assert turn.reply == "reply 1"
 
 
 async def test_filters_loosened() -> None:
@@ -546,6 +587,93 @@ async def test_reply_is_saved_in_the_messages() -> None:
     await bot.send("hello there friend")
     messages = (await bot.state())["messages"]
     assert [m.type for m in messages] == ["human", "ai"]
+
+
+# ---------------------------------------- Requirement: Replies don't repeat the page
+
+
+async def test_options_reply_doesnt_list_them() -> None:
+    from tastyai.agents.orchestrator.reply import OPTIONS_NOTE, PROMPT
+
+    search = FakeSearch(found(CACCIATORE, LASAGNA, CAPRESE, carb_level="low"))
+    bot, _, reply, *_ = make_bot([LOW_ITALIAN], search)
+
+    await bot.send(SPANISH_FIRST)
+
+    assert OPTIONS_NOTE in reply.facts()["notes"]
+    text = PROMPT.lower()
+    assert "numbered" not in text  # the old "list them, numbered" is gone
+    assert "don't list" in text and "one sentence" in text
+
+
+async def test_options_reply_gets_what_they_share() -> None:
+    veg = lambda c, *tags: c.model_copy(update={"diet_tags": list(tags)})  # noqa: E731
+    shown = [veg(CACCIATORE, "vegetarian", "gluten_free"), veg(LASAGNA, "gluten_free"),
+             veg(CAPRESE, "vegetarian", "gluten_free")]  # fmt: skip
+    bot, _, reply, *_ = make_bot([LOW_ITALIAN], FakeSearch(found(*shown)))
+
+    await bot.send(SPANISH_FIRST)
+
+    facts = reply.facts()
+    assert facts["options_in_common"] == {"count": 3, "diet_tags": ["gluten_free"]}
+    assert "options" not in facts or all("diet_tags" not in o for o in facts["options"])
+
+
+async def test_comparison_reply_doesnt_get_the_table_values() -> None:
+    from tastyai.agents.orchestrator.reply import TABLE_NOTE
+
+    script = [understood("search", ingredients=["chicken"]), understood("compare")]
+    bot, reply, *_ = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("I have chicken")
+    turn = await bot.send_turn("compare them")
+
+    facts = reply.facts()
+    rows = facts["comparison"]["recipes"]
+    assert [(r["id"], r["position"]) for r in rows] == [(1, 1), (2, 2), (3, 3)]
+    for row in rows:  # what the table shows is not there to list
+        assert not {"title", "total_time_min", "carb_level", "carbs_g"} & set(row), row
+        assert {"n_ingredients", "n_steps", "diet_tags"} <= set(row), row
+    assert facts["comparison"]["quickest"] == {"position": 3, "title": "Caprese Salad"}
+    assert facts["comparison"]["fewest_carbs"] == {"position": 3, "title": "Caprese Salad"}
+    assert TABLE_NOTE in facts["notes"]
+    assert "position" in TABLE_NOTE.lower() and "don't list" in TABLE_NOTE.lower()
+    # the page and the terminal still get every value
+    assert turn.comparison["recipes"][0]["title"] == "Chicken Cacciatore"
+    assert "60 min" in turn.reply
+
+
+def test_comparison_highlights_skip_ties() -> None:
+    from tastyai.agents.orchestrator.reply import comparison_facts
+
+    comparison = {"fields": [], "recipes": [
+        {"id": 1, "title": "A", "total_time_min": 30, "carb_level": "low", "carbs_g": 10.0},
+        {"id": 2, "title": "B", "total_time_min": 30, "carb_level": "low", "carbs_g": None},
+    ]}  # fmt: skip
+    facts = comparison_facts(comparison)
+    assert "quickest" not in facts  # a tie: nothing stands out
+    assert facts["fewest_carbs"] == {"position": 1, "title": "A"}  # the only one known
+    assert comparison["recipes"][0]["title"] == "A"  # the state's comparison is untouched
+
+
+async def test_more_options_reply_doesnt_list_them() -> None:
+    from tastyai.agents.orchestrator.reply import OPTIONS_NOTE
+
+    script = [LOW_ITALIAN, understood("more")]
+    bot, _, reply, *_ = make_bot(script, FakeSearch(found(CACCIATORE), found(LASAGNA, CAPRESE)))
+
+    await bot.send(SPANISH_FIRST)
+    await bot.send("¿tienes otras?")
+
+    assert OPTIONS_NOTE in reply.facts()["notes"]
+
+
+async def test_one_option_reply_doesnt_get_the_options_note() -> None:
+    from tastyai.agents.orchestrator.reply import OPTIONS_NOTE
+
+    bot, _, reply, *_ = make_bot([LOW_ITALIAN], FakeSearch(found(CACCIATORE)))
+    await bot.send(SPANISH_FIRST)
+    assert OPTIONS_NOTE not in reply.facts()["notes"]  # it's named as the one found
 
 
 # ---------------------------------------- Requirement: One MCP connection per chat
@@ -1035,7 +1163,7 @@ async def test_more() -> None:
     assert more.request == first.request and more.constraints == first.constraints
     assert more.exclude_ids == [1, 2, 3]
     assert [o.id for o in turn.options] == [4, 5]
-    assert [o["title"] for o in reply.facts()["options"]] == ["Beef Tacos", "Chicken Stir Fry"]
+    assert [o["position"] for o in reply.facts()["options"]] == [1, 2]
 
 
 async def test_more_excludes_every_option_shown() -> None:
@@ -1133,7 +1261,7 @@ async def test_compare_all() -> None:
     table = turn.reply.split("Here they are.")[0]
     for value in ("Chicken Cacciatore", "Zucchini Lasagna", "Caprese Salad", "12 g", "2/2"):
         assert value in table, value
-    assert reply.facts()["comparison"]["recipes"][0]["carbs_g"] == 12.0
+    assert reply.facts()["comparison"]["fewest_carbs"] == {"position": 3, "title": "Caprese Salad"}
 
 
 async def test_compare_without_listed_ingredients_has_no_ingredient_row() -> None:
@@ -1186,6 +1314,48 @@ async def test_nutrition_asked() -> None:
         assert n["carbs_g"] == RECIPES[row["id"]]["carbs_g"]
     assert "300 kcal" in turn.reply and "estima" in turn.reply.lower()
     assert reply.facts()["comparison"]["recipes"][0]["nutrition"]["calories_kcal"] == 100
+
+
+async def test_nutrition_reply_points_out_the_nutrition() -> None:
+    from tastyai.agents.orchestrator.reply import NUTRITION_NOTE, TABLE_NOTE
+
+    script = [understood("search"), understood("compare"), understood("compare", nutrition=True)]
+    bot, reply, *_ = compare_bot(script, found(CACCIATORE, LASAGNA, CAPRESE))
+
+    await bot.send("una cena con pollo")
+    await bot.send("compáralas")
+    assert NUTRITION_NOTE not in reply.facts()["notes"]
+    await bot.send("¿y la información nutricional?")
+
+    facts = reply.facts()
+    assert NUTRITION_NOTE in facts["notes"] and TABLE_NOTE not in facts["notes"]
+    # FakeNutrition: 100 kcal and 10 g protein per id
+    assert facts["nutrition_highlights"] == {
+        "lowest_calories": {"title": "Chicken Cacciatore", "calories_kcal": 100},
+        "most_protein": {"title": "Caprese Salad", "protein_g": 30.0},
+    }
+    assert "calories" in NUTRITION_NOTE.lower() and "protein" in NUTRITION_NOTE.lower()
+    assert "not time or carbs" in NUTRITION_NOTE.lower()
+
+
+def test_nutrition_highlights_skip_missing_values() -> None:
+    from tastyai.agents.orchestrator.reply import nutrition_highlights
+
+    comparison = {"recipes": [
+        {"title": "A", "nutrition": {"calories_kcal": None, "protein_g": 12.0}},
+        {"title": "B", "nutrition": {"calories_kcal": 300, "protein_g": None}},
+        {"title": "C"},
+    ]}  # fmt: skip
+    assert nutrition_highlights(comparison) == {
+        "lowest_calories": {"title": "B", "calories_kcal": 300},
+        "most_protein": {"title": "A", "protein_g": 12.0},
+    }
+    assert nutrition_highlights({"recipes": [{"title": "A"}]}) == {}
+    tied = {"recipes": [  # 0 kcal and 0 g for both: nothing stands out
+        {"title": "A", "nutrition": {"calories_kcal": 0, "protein_g": 0.0}},
+        {"title": "B", "nutrition": {"calories_kcal": 0, "protein_g": 0.0}},
+    ]}  # fmt: skip
+    assert nutrition_highlights(tied) == {}
 
 
 async def test_nutrition_for_the_last_compared_pair() -> None:

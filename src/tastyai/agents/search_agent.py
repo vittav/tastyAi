@@ -43,6 +43,7 @@ from tastyai.agents.search_rules import (
     has_time_word,
     is_high_carb_title,
     is_junk_title,
+    is_not_a_meal,
 )
 from tastyai.store.ingredients import clean_ingredients
 from tastyai.store.recipe_store import CARB_LEVELS
@@ -94,6 +95,7 @@ class _Run:
 
     def __init__(self, request: SearchRequest) -> None:
         self.given = request.constraints
+        self.request = request.request
         self.time_word = has_time_word(request.request)
         self.exclude = set(request.exclude_ids)
         self.ingredients = clean_ingredients(request.ingredients)
@@ -199,6 +201,7 @@ def _tools(run: _Run, mcp_search: BaseTool) -> list[BaseTool]:
         if low_carb:  # the carb tag misses pasta etc. that is only in the ingredient lines
             results = [r for r in results if not is_high_carb_title(r["title"])]
         results = [r for r in results if not is_junk_title(r["title"])]  # "A Meal"
+        results = [r for r in results if not is_not_a_meal(r["title"], run.request)]  # a rub
         results = results[:RESULTS_PER_SEARCH]
         run.seen.update({r["id"]: r for r in results})
         return _format_results(run, filters, results)

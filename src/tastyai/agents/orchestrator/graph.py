@@ -15,7 +15,12 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
 from tastyai.agents.finalize import FinalRecipe, Nutrition, render_recipe
-from tastyai.agents.orchestrator.compare import MAX_COMPARED, add_recipe_facts, render_comparison
+from tastyai.agents.orchestrator.compare import (
+    MAX_COMPARED,
+    add_recipe_facts,
+    render_comparison,
+    render_options,
+)
 from tastyai.agents.orchestrator.language import update_language
 from tastyai.agents.orchestrator.reply import build_facts, loosened_notes, write_reply
 from tastyai.agents.orchestrator.rules import (
@@ -91,7 +96,10 @@ def _invalid_note(invalid: list[int], options: list[Option]) -> str:
 
 
 def with_rendered_parts(state: ChatState, text: str) -> str:
-    """For a text chat: the details card or the comparison table, then the reply."""
+    """For a text chat: the options, the details card or the comparison table, then the reply."""
+    if state.get("search_result") is not None:
+        table = render_options(state["last_options"], state["language"], state.get("ingredients"))
+        text = f"{table}\n\n{text}" if table else text
     if state.get("details") is not None:
         text = f"{render_recipe(state['details'])}\n\n{text}"
     if state.get("comparison") is not None:

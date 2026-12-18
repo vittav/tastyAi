@@ -88,3 +88,62 @@ def is_junk_title(title: str) -> bool:
     """Too generic to be a real recipe: only meal words and articles ("A Meal", not "Goulash")."""
     words = [w for w in re.findall(r"[a-z]+", _plain(title)) if w not in ARTICLES]
     return all(w in GENERIC_TITLE_WORDS for w in words)
+
+
+# ---------------------------------------------------------------- not a meal
+
+# Each kind: the words a title ends on (or that start a "... For Ribs" / "... With Parmesan"
+# tail) when the recipe *is* one, and the words in a request that ask for one, in the chat's
+# languages. "Chicken In Tomato Sauce" is a dish: the kind word comes after "in"/"with".
+NOT_A_MEAL = {
+    "sauce": (
+        r"sauce|gravy|salsa|pesto|glaze",
+        ("sauce", "sauces", "gravy", "salsa", "salsas", "molho", "molhos", "sugo",
+         "salse", "sosse", "sossen", "pesto", "glaze", "dip", "condiment"),
+    ),
+    "dressing": (
+        r"dressing|vinaigrette",
+        ("dressing", "vinaigrette", "aderezo", "alino", "vinagreta", "molho", "condimento",
+         "condiment"),
+    ),
+    "seasoning": (
+        r"seasoning(?: mix)?|(?:herb|herbs|spice|spices|seasoning|taco|chili|cajun|ranch)"
+        r" (?:mix|blend)|(?:dry )?rub|marinade",
+        ("seasoning", "seasonings", "spice", "spices", "rub", "marinade", "mix", "blend",
+         "tempero", "temperos", "condimento", "especias", "especiarias", "marinada", "mezcla",
+         "mistura", "epices", "assaisonnement", "melange", "spezie", "marinata", "gewurz",
+         "gewurze", "marinade"),
+    ),
+    "drink": (
+        r"drink|beverage|smoothie|juice|lemonade|limeade|iced tea|tea|coffee|cocoa|"
+        r"hot chocolate|latte|milkshake|shake|punch|eggnog|cider|sangria|margarita",
+        ("drink", "drinks", "beverage", "smoothie", "smoothies", "juice", "lemonade", "tea",
+         "coffee", "cocoa", "shake", "punch", "cocktail", "bebida", "bebidas", "beber", "jugo",
+         "zumo", "suco", "batido", "vitamina", "cha", "cafe", "boisson", "boire", "jus",
+         "bevanda", "bere", "succo", "frullato", "getrank", "trinken", "saft"),
+    ),
+}  # fmt: skip
+_DISH_LINK = r"\b(?:with|in|and|on|over|of|&)\b"
+_NOT_A_MEAL_TITLE = {
+    kind: re.compile(
+        rf"^(?!.*{_DISH_LINK}.*\b(?:{words})\b)"  # no "Chicken In ... Sauce"
+        rf"(?:.*\s)?(?:{words})s?"  # ends on the kind word...
+        r"(?:\s+(?:for|with)\b.*)?$"  # ...or on a "For Ribs" / "With Parmesan" tail
+    )
+    for kind, (words, _) in NOT_A_MEAL.items()
+}
+
+
+def _request_words(request: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", _plain(request.replace("ß", "ss"))))
+
+
+def is_not_a_meal(title: str, request: str) -> bool:
+    """A seasoning, rub, spice mix, sauce, dressing or drink by its title, when the request
+    doesn't ask for one ("Italian Herb Mix With Parmesan" in a dinner search)."""
+    plain = _plain(title).strip()
+    asked = _request_words(request)
+    return any(
+        pattern.match(plain) and not asked & set(NOT_A_MEAL[kind][1])
+        for kind, pattern in _NOT_A_MEAL_TITLE.items()
+    )

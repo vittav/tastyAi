@@ -33,8 +33,12 @@ def make_judge_model() -> Any:
 
 def _prompt(r: TurnRecord) -> list:
     history = "\n".join(f"user: {u}\nassistant: {a}" for u, a in r.history) or "(first turn)"
-    facts = json.dumps(r.facts or {"options": [o.model_dump() for o in r.options]},
-                       ensure_ascii=False, default=str)  # fmt: skip
+    facts = dict(r.facts or {})
+    if r.options:  # drawn above the reply: the reply call only got what they share
+        facts["options"] = [o.model_dump() for o in r.options]
+    if r.comparison:  # the table above the reply; the reply call got it without its values
+        facts["comparison"] = r.comparison
+    facts = json.dumps(facts, ensure_ascii=False, default=str)
     return [
         SystemMessage(PROMPT),
         HumanMessage(

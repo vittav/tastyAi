@@ -117,3 +117,23 @@ def render_comparison(comparison: dict[str, Any], language: str) -> str:
         out.append(line(label["carb_g"], [_grams(x.get("carbs_g")) for x in n]))
         out.append(line(label["fat"], [_grams(x.get("fat_g")) for x in n]))
     return "\n".join(out)
+
+
+def render_options(options: list[Any], language: str, listed: list[str] | None = None) -> str:
+    """The options as a Markdown table for a text chat (the web page draws strips instead)."""
+    if not options:
+        return ""
+    label = LABELS.get(language, LABELS["en"])
+    head = ["#", "", label["time"], label["carbs"], label["diet"]]
+    if listed:
+        head.append(label["yours"])
+    out = ["| " + " | ".join(head) + " |", "|---" * len(head) + "|"]
+    for i, o in enumerate(options, 1):
+        diet = ", ".join(label.get(t, t) for t in o.diet_tags) or "-"
+        cells = [str(i), f"**{o.title}**", f"{o.total_time_min} min",
+                 label.get(o.carb_level, o.carb_level), diet]  # fmt: skip
+        if listed:
+            used = o.used_ingredients
+            cells.append(f"{len(used)}/{len(listed)}" + (f" ({', '.join(used)})" if used else ""))
+        out.append("| " + " | ".join(cells) + " |")
+    return "\n".join(out)

@@ -483,6 +483,67 @@ def test_junk_title_rule() -> None:
     assert not any(is_junk_title(t) for t in kept)
 
 
+# ---------------------------------------------------------------- Not a meal
+
+HERB_MIX = store_recipe(116, "Italian Herb Mix With Parmesan", "italian", 5, "low",
+                        ner=["chicken", "basil", "oregano", "parmesan"])  # fmt: skip
+PASTA_SAUCE = store_recipe(117, "Easy Tomato Sauce For Pasta", "italian", 25, "medium",
+                           ner=["tomatoes", "garlic", "basil"])  # fmt: skip
+
+
+async def test_herb_mix(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, HERB_MIX)
+    assert 116 in [r.id for r in loaded_store.search("italian chicken basil parmesan")]
+
+    result, model = await run(
+        mcp_search,
+        [search_call("italian chicken basil parmesan"),
+         submit_call([(116, "a"), (101, "b"), (103, "c")])],
+        request="an Italian dinner with chicken",
+    )  # fmt: skip
+
+    assert "Italian Herb Mix With Parmesan" not in tool_outputs(model)[0]
+    assert 116 not in [c.id for c in result.candidates]
+
+
+async def test_asked_for_a_sauce(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, PASTA_SAUCE)
+
+    result, model = await run(
+        mcp_search,
+        [search_call("tomato sauce for pasta"), submit_call([(117, "a")])],
+        request="a sauce for pasta",
+    )
+
+    assert "Easy Tomato Sauce For Pasta" in tool_outputs(model)[0]
+    assert [c.id for c in result.candidates] == [117]
+
+
+def test_not_a_meal_rule() -> None:
+    from tastyai.agents.search_rules import is_not_a_meal
+
+    dropped = ["Italian Herb Mix With Parmesan", "Cajun Spice Mix", "Dry Rub For Ribs",
+               "Steak Seasoning", "Easy Tomato Sauce For Pasta", "Ranch Dressing",
+               "Strawberry Smoothie", "Lemonade", "Hot Cocoa Drink", "Taco Seasoning Mix",
+               "Peach Iced Tea", "Barbecue Marinade"]  # fmt: skip
+    kept = ["Chicken In Tomato Sauce", "Pork Chops With Mustard Sauce", "Salad With Ranch Dressing",
+            "Herb Crusted Salmon", "Spice Rubbed Chicken", "Chicken Cacciatore", "Goulash",
+            "Seasoned Rice", "Mixed Green Salad"]  # fmt: skip
+    assert all(is_not_a_meal(t, "dinner") for t in dropped), [
+        t for t in dropped if not is_not_a_meal(t, "dinner")
+    ]
+    assert not any(is_not_a_meal(t, "dinner") for t in kept), [
+        t for t in kept if is_not_a_meal(t, "dinner")
+    ]
+    # asked for one: kept (any language the orchestrator passes on)
+    assert not is_not_a_meal("Easy Tomato Sauce For Pasta", "a sauce for pasta")
+    assert not is_not_a_meal("Easy Tomato Sauce For Pasta", "una salsa para pasta")
+    assert not is_not_a_meal("Cajun Spice Mix", "a spice mix for chicken")
+    assert not is_not_a_meal("Strawberry Smoothie", "a smoothie for breakfast")
+    assert not is_not_a_meal("Lemonade", "something to drink")
+    assert is_not_a_meal("Cajun Spice Mix", "a sauce for pasta")  # asked for a sauce, not a mix
+
+
 # ---------------------------------------------------------------- Loosened filters stop mattering
 
 

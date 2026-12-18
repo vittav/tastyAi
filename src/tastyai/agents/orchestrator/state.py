@@ -85,6 +85,19 @@ class Understanding(BaseModel):
         description='less_time for "quicker", "less time", "faster"; less_carbs for "fewer '
         'carbs", "lighter on carbs"',
     )
+
+    @field_validator("relative_changes", mode="before")
+    @classmethod
+    def _changes_as_a_list(cls, value: Any) -> Any:
+        """The model sometimes sends {"less_time": true} or "less_time" instead of a list."""
+        if value is None:
+            return []
+        if isinstance(value, dict):
+            return [k for k, on in value.items() if on]
+        if isinstance(value, str):
+            return [value]
+        return value
+
     removed_constraints: list[ConstraintName] = Field(
         default_factory=list,
         description="Constraints the user drops in this message, e.g. carb_level for \"I don't "

@@ -138,3 +138,94 @@ async def test_understand_nutrition() -> None:
 async def test_understand_a_dish_with_chicken_lists_no_ingredients() -> None:
     u = await understand(make_model(), "Quiero una cena con pollo para esta noche", [], [])
     assert u.intent == "search" and u.ingredients == []
+
+
+# ---------------------------------------- Requirement: Replies don't repeat the page
+
+ITALIAN_THREE = [
+    option(11, "Chicken Cacciatore", 60, "low"),
+    option(12, "Zucchini Lasagna", 50, "low"),
+    option(13, "Caprese Salad", 10, "low"),
+]
+
+
+def _state(**values):
+    from tastyai.agents.orchestrator.state import Understanding
+    from tastyai.agents.search_models import Filters
+
+    return {
+        "language": "es",
+        "constraints": Filters(cuisine="italian", carb_level="low"),
+        "understanding": Understanding(intent=values.pop("intent")),
+        "notes": [],
+        "last_options": ITALIAN_THREE,
+        **values,
+    }
+
+
+async def _reply(state, message: str) -> str:
+    from tastyai.agents.orchestrator.reply import build_facts, write_reply
+
+    return await write_reply(make_model(), build_facts(state, message))
+
+
+async def test_options_reply_doesnt_list_the_titles() -> None:
+    from tastyai.agents.search_models import Filters, SearchResult
+
+    result = SearchResult(
+        candidates=list(ITALIAN_THREE), filters_used=Filters(cuisine="italian", carb_level="low"),
+        loosened=[], searches=1,
+    )  # fmt: skip
+    reply = await _reply(
+        _state(intent="search", search_result=result),
+        "Hola, busco una cena italiana que sea baja en carbohidratos",
+    )
+
+    titles = [o.title for o in ITALIAN_THREE]
+    named = [t for t in titles if t.lower() in reply.lower()]
+    assert len(named) <= 1, reply  # one may be named as a highlight, never all listed
+    assert "60 min" not in reply and "50 min" not in reply, reply
+    assert "?" in reply and detect(reply) == "es", reply
+
+
+async def test_nutrition_reply_mentions_calories_or_protein() -> None:
+    rows = [
+        {"id": 11, "title": "Chicken Cacciatore", "total_time_min": 60, "carb_level": "low",
+         "nutrition": {"calories_kcal": 420, "protein_g": 38.0, "carbs_g": 12.0, "fat_g": 18.0,
+                       "estimated": True}},
+        {"id": 12, "title": "Zucchini Lasagna", "total_time_min": 50, "carb_level": "low",
+         "nutrition": {"calories_kcal": 360, "protein_g": 24.0, "carbs_g": 18.0, "fat_g": 20.0,
+                       "estimated": True}},
+        {"id": 13, "title": "Caprese Salad", "total_time_min": 10, "carb_level": "low",
+         "nutrition": {"calories_kcal": 280, "protein_g": 16.0, "carbs_g": 6.0, "fat_g": 21.0,
+                       "estimated": True}},
+    ]  # fmt: skip
+    comparison = {"fields": ["total_time_min", "carb_level"], "recipes": rows}
+    reply = await _reply(
+        _state(intent="compare", comparison=comparison), "¿y la información nutricional?"
+    )
+
+    text = reply.lower()
+    assert "calor" in text or "prote" in text, reply
+    assert "min" not in text, reply  # not the times again
+    assert detect(reply) == "es", reply
+
+
+async def test_comparison_reply_doesnt_list_times() -> None:
+    rows = [
+        {"id": 11, "title": "Grilled Tilapia Piccata For Two", "total_time_min": 4,
+         "carb_level": "low", "carbs_g": 5.0, "n_ingredients": 9, "n_steps": 2,
+         "diet_tags": ["gluten_free"]},
+        {"id": 12, "title": "Hot Italian Beef Salad", "total_time_min": 5, "carb_level": "low",
+         "carbs_g": 15.0, "n_ingredients": 7, "n_steps": 9, "diet_tags": ["gluten_free"]},
+    ]  # fmt: skip
+    comparison = {"fields": ["total_time_min", "carb_level"], "recipes": rows}
+    reply = await _reply(
+        _state(intent="compare", comparison=comparison),
+        "¿Cómo se compara el tiempo de preparación del primero con el segundo?",
+    )
+
+    named = [r["title"] for r in rows if r["title"].lower() in reply.lower()]
+    assert len(named) <= 1, reply
+    assert not ("4 min" in reply and "5 min" in reply), reply
+    assert detect(reply) == "es", reply
