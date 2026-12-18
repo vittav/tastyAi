@@ -1,3 +1,7 @@
+## 0. Carbs in the store
+- [ ] 0.1 Add `carbs_g` to the Recipe model, so it's in the Qdrant payload and in `get_recipe`
+- [ ] 0.2 Reload Qdrant with `--recreate` and check a point has `carbs_g`
+
 ## 1. Setup
 - [ ] 1.1 Add gradio and `IMAGE_MODEL` to `.env.example`
 
