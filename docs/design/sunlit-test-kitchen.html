@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TastyAI — The Sunlit Test Kitchen</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Lora (Headings/Titles), Instrument Sans (UI/Body), JetBrains Mono (Trace/Metadata) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Lora:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet" />
+
+  <style>
+    /* =========================================================================
+       DESIGN SYSTEM TOKENS — "THE SUNLIT TEST KITCHEN"
+       Extract these variables directly into your app theme / Tailwind config.
+       ========================================================================= */
+    :root {
+      /* Surfaces & Backgrounds */
+      --bg-buttercream: #FCF9F2;
+      --surface-ivory: #FFFEFB;
+      --surface-border: #EAE1D0;
+      --surface-border-hover: #D8CBB4;
+
+      /* Typography Colors */
+      --text-cocoa: #332820;
+      --text-sandstone: #827366;
+      --text-muted: #A19386;
+
+      /* Brand & Carb Accents */
+      --accent-apricot: #D46A38;
+      --accent-apricot-hover: #BE5B2D;
+      --accent-apricot-tint: #FDF2EC;
+
+      --accent-olive: #6B7745;
+      --accent-olive-tint: #F1F3EB;
+
+      --accent-high-carb: #5C493A;
+      --accent-high-carb-tint: #F3EFEA;
+
+      /* Font Families */
+      --font-serif: 'Lora', Georgia, serif;
+      --font-sans: 'Instrument Sans', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+      /* Elevation & Layout */
+      --drawer-width: clamp(440px, 40vw, 520px);
+      --chat-max-width: 740px;
+      --shadow-card: 0 2px 12px rgba(51, 40, 32, 0.04);
+      --shadow-drawer: -12px 0 36px rgba(51, 40, 32, 0.06);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-buttercream);
+      color: var(--text-cocoa);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .font-lora { font-family: var(--font-serif); }
+    .font-instrument { font-family: var(--font-sans); }
+    .font-trace { font-family: var(--font-mono); }
+
+    /* Custom Warm Scrollbar */
+    .warm-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .warm-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .warm-scroll::-webkit-scrollbar-thumb {
+      background: rgba(130, 115, 102, 0.25);
+      border-radius: 999px;
+    }
+    .warm-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(130, 115, 102, 0.42);
+    }
+
+    /* Smooth Transitions & Animations */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-up {
+      animation: fadeUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes drawerSlideIn {
+      from { transform: translateX(100%); opacity: 0.4; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    .animate-drawer-in {
+      animation: drawerSlideIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* Recipe Strip Carb Border Coding */
+    .carb-border-low { border-left: 4px solid var(--accent-olive); }
+    .carb-border-medium { border-left: 4px solid var(--accent-apricot); }
+    .carb-border-high { border-left: 4px solid var(--accent-high-carb); }
+
+    /* Interactive Ingredient Checkbox */
+    .ingredient-check:checked + span {
+      text-decoration: line-through;
+      color: var(--text-sandstone);
+    }
+
+    /* Dish Image Fallback Gradient */
+    .dish-fallback {
+      background: linear-gradient(135deg, #6B7745 0%, #B87B48 52%, #D46A38 100%);
+    }
+
+    /* Subtle Bottom-Left State Switcher Pill */
+    .state-pill-btn {
+      transition: all 0.16s ease;
+    }
+    .state-pill-btn.active {
+      background-color: var(--text-cocoa);
+      color: var(--bg-buttercream);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden">
+
+  <!-- =======================================================================
+       TOP MASTHEAD HEADER
+       ======================================================================= -->
+  <header class="h-16 shrink-0 px-6 md:px-10 flex items-center justify-between border-b border-[var(--surface-border)] bg-[var(--bg-buttercream)]/95 backdrop-blur-sm z-30">
+    <div class="flex items-center gap-2.5">
+      <button onclick="setState(1)" class="font-lora font-semibold text-2xl tracking-tight text-[var(--accent-apricot)] hover:opacity-85 transition-opacity">
+        TastyAI
+      </button>
+    </div>
+
+    <!-- Remembered User Pill (visible in States 2–5) -->
+    <div id="remembered-pill" class="hidden items-center gap-2 bg-[var(--accent-olive-tint)] border border-[var(--accent-olive)]/20 text-[var(--accent-olive)] text-xs font-medium px-3.5 py-1.5 rounded-full">
+      <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-olive)]"></span>
+      <span id="remembered-pill-text">Remembered: Vitor • Vegetarian • Low Carb</span>
+    </div>
+  </header>
+
+  <!-- =======================================================================
+       MAIN APPLICATION WORKSPACE (Chat Column + Floating Right Drawer)
+       ======================================================================= -->
+  <main class="flex-1 min-h-0 flex relative overflow-hidden">
+    <!-- Chat Column Container -->
+    <section id="chat-column" class="h-full flex-1 flex flex-col transition-all duration-300 ease-out min-w-0">
+      <!-- Dynamic Content Mount (Empty State or Active Chat Thread) -->
+      <div id="chat-viewport" class="flex-1 overflow-y-auto warm-scroll px-5 md:px-8 py-8"></div>
+
+      <!-- Bottom Chat Input Bar (Hidden on State 1 because State 1 has its own centered composer) -->
+      <div id="bottom-composer-wrap" class="hidden shrink-0 px-5 md:px-8 pb-5 pt-3 bg-[var(--bg-buttercream)] border-t border-[var(--surface-border)]/70">
+        <form onsubmit="handleChatSubmit(event)" class="mx-auto flex items-center gap-2.5 bg-[var(--surface-ivory)] border border-[var(--surface-border)] focus-within:border-[var(--accent-apricot)] rounded-2xl px-4 py-2.5 shadow-[var(--shadow-card)] transition-colors" style="max-width: var(--chat-max-width);">
+          <input
+            id="chat-input"
+            type="text"
+            autocomplete="off"
+            placeholder="Ask a follow-up in any language (e.g., “something quicker?”, “compare the first two”)..."
+            class="flex-1 bg-transparent text-sm text-[var(--text-cocoa)] placeholder:text-[var(--text-muted)] outline-none"
+          />
+          <button type="submit" class="bg-[var(--accent-apricot)] hover:bg-[var(--accent-apricot-hover)] text-white text-xs font-medium px-4 py-2 rounded-xl transition-colors shrink-0">
+            Send
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Floating Right Drawer (Visible only on States 4 & 5) -->
+    <aside
+      id="right-drawer"
+      class="hidden h-full shrink-0 bg-[var(--surface-ivory)] border-l border-[var(--surface-border)] shadow-[var(--shadow-drawer)] overflow-y-auto warm-scroll z-20"
+      style="width: var(--drawer-width);"
+      aria-label="Recipe Details Drawer"
+    ></aside>
+  </main>
+
+  <!-- =======================================================================
+       MINIMAL BOTTOM-LEFT STATE SWITCHER PILL (Strictly for testing 5 states)
+       ======================================================================= -->
+  <div class="fixed bottom-4 left-4 z-40 flex items-center gap-1 bg-[var(--surface-ivory)]/95 backdrop-blur border border-[var(--surface-border)] p-1 rounded-full shadow-md" role="tablist" aria-label="Test UI States">
+    <button onclick="setState(1)" id="pill-state-1" class="state-pill-btn text-[11px] px-2.5 py-1 rounded-full text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)]">Empty</button>
+    <button onclick="setState(2)" id="pill-state-2" class="state-pill-btn text-[11px] px-2.5 py-1 rounded-full text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)]">Options</button>
+    <button onclick="setState(3)" id="pill-state-3" class="state-pill-btn text-[11px] px-2.5 py-1 rounded-full text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)]">Compare</button>
+    <button onclick="setState(4)" id="pill-state-4" class="state-pill-btn text-[11px] px-2.5 py-1 rounded-full text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)]">Details</button>
+    <button onclick="setState(5)" id="pill-state-5" class="state-pill-btn text-[11px] px-2.5 py-1 rounded-full text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)]">Final Card</button>
+  </div>
+
+  <!-- =======================================================================
+       DEVELOPER TRACE INSPECTOR MODAL
+       ======================================================================= -->
+  <div id="trace-modal" class="hidden fixed inset-0 z-50 bg-[var(--text-cocoa)]/40 backdrop-blur-[2px] flex items-center justify-center p-4" onclick="closeTraceModal()">
+    <div class="bg-[#1F1A17] text-[#EDE6DD] border border-[#3E352F] rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden animate-fade-up" onclick="event.stopPropagation()">
+      <div class="px-5 py-3.5 border-b border-[#3E352F] flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-[#8FA35D]"></span>
+          <span class="font-trace text-xs font-medium tracking-wide text-white">Developer Trace</span>
+        </div>
+        <button onclick="closeTraceModal()" class="text-[#A89B8E] hover:text-white text-lg leading-none px-1.5" aria-label="Close trace modal">&times;</button>
+      </div>
+      <div class="p-5 font-trace text-[11px] leading-relaxed">
+        <pre id="trace-json" class="bg-[#15110F] border border-[#2F2823] rounded-xl p-4 overflow-x-auto text-[#D9CBB8]"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       APPLICATION LOGIC & MOCK DATA
+       ======================================================================= -->
+  <script>
+    // Mock Dish Image (High-resolution Unsplash food photography with gradient fallback)
+    const DISH_IMAGE_URL = "https://images.unsplash.com/photo-1551183053-bf91a1d81141?auto=format&fit=crop&w=1200&q=85";
+
+    // Sample Recipes Dataset
+    const RECIPES = [
+      {
+        id: "zucchini-ribbons",
+        title: "Creamy Garlic Zucchini Ribbons",
+        description: "Silky ribbons of fresh zucchini tossed in a toasted garlic, lemon zest, and aged Parmigiano cream sauce with cracked chili flakes.",
+        totalTime: "20 min",
+        prepTime: "10 min",
+        cookTime: "10 min",
+        carbLevel: "Low",
+        carbGrams: "9g",
+        ingredientsCount: 6,
+        stepsCount: 4,
+        tags: ["Vegetarian", "Gluten-Free"],
+        nutrition: { calories: "310 kcal", protein: "14g", carbs: "9g", fat: "24g" },
+        ingredients: [
+          "3 medium zucchini, shaved into wide ribbons",
+          "3 cloves garlic, thinly sliced",
+          "2 tbsp extra-virgin olive oil",
+          "½ cup heavy cream or crème fraîche",
+          "½ cup grated Parmigiano-Reggiano",
+          "Zest of 1 lemon & fresh basil leaves"
+        ],
+        steps: [
+          "Pat the shaved zucchini ribbons thoroughly dry with a clean kitchen towel so the sauce clings warmly without becoming watery.",
+          "Warm the olive oil in a wide skillet over medium heat. Add the sliced garlic and sauté gently until fragrant and pale golden, about 1 minute.",
+          "Pour in the heavy cream and bring to a gentle simmer. Whisk in the grated Parmigiano and fresh lemon zest until glossy and smooth.",
+          "Fold in the zucchini ribbons and toss gently with tongs for 2 minutes until just tender-crisp. Finish with torn basil and cracked black pepper."
+        ]
+      },
+      {
+        id: "eggplant-burrata",
+        title: "Roasted Eggplant & Burrata Skillet",
+        description: "Caramelized eggplant medallions simmered in bright San Marzano tomato sauce and crowned with cool torn burrata and basil oil.",
+        totalTime: "35 min",
+        prepTime: "12 min",
+        cookTime: "23 min",
+        carbLevel: "Medium",
+        carbGrams: "16g",
+        ingredientsCount: 9,
+        stepsCount: 6,
+        tags: ["Vegetarian", "Gluten-Free"],
+        nutrition: { calories: "390 kcal", protein: "17g", carbs: "16g", fat: "29g" },
+        ingredients: [
+          "2 medium globe eggplants, sliced ½-inch thick",
+          "1½ cups crushed San Marzano tomatoes",
+          "1 ball fresh burrata, torn into pieces",
+          "3 tbsp extra-virgin olive oil",
+          "2 cloves garlic, minced",
+          "1 tsp dried oregano",
+          "Pinch of red chili flakes",
+          "Fresh basil leaves",
+          "Flaky sea salt & cracked black pepper"
+        ],
+        steps: [
+          "Preheat the oven to 400°F (200°C). Arrange eggplant slices on a parchment-lined tray and brush with olive oil and sea salt.",
+          "Roast for 20 minutes, flipping halfway, until deeply golden and tender at the center.",
+          "Meanwhile, warm the remaining oil in a skillet with minced garlic, oregano, and chili flakes for 30 seconds.",
+          "Pour in the crushed tomatoes and simmer gently for 10 minutes until thickened.",
+          "Nestle the roasted eggplant slices into the warm tomato sauce and simmer for 3 minutes.",
+          "Remove from heat and top with cool torn burrata and fresh basil leaves just before serving."
+        ]
+      },
+      {
+        id: "truffle-polenta",
+        title: "Wild Mushroom & Herb Polenta Bowl",
+        description: "Slow-stirred creamy cornmeal polenta topped with thyme-roasted cremini mushrooms, shaved Pecorino, and a drizzle of olive oil.",
+        totalTime: "40 min",
+        prepTime: "10 min",
+        cookTime: "30 min",
+        carbLevel: "High",
+        carbGrams: "38g",
+        ingredientsCount: 8,
+        stepsCount: 5,
+        tags: ["Vegetarian", "Gluten-Free"],
+        nutrition: { calories: "440 kcal", protein: "13g", carbs: "38g", fat: "22g" },
+        ingredients: [
+          "1 cup coarse yellow cornmeal",
+          "4 cups vegetable broth",
+          "10 oz cremini mushrooms, torn",
+          "2 tbsp unsalted butter",
+          "Fresh thyme sprigs",
+          "2 cloves garlic, smashed",
+          "⅓ cup shaved Pecorino",
+          "Extra-virgin olive oil"
+        ],
+        steps: [
+          "Bring vegetable broth to a gentle boil, then slowly whisk in the cornmeal in a steady stream.",
+          "Reduce heat to low and simmer for 25 minutes, stirring often until thick and velvety.",
+          "Sauté torn mushrooms in butter with thyme and garlic until deeply browned at the edges.",
+          "Fold Pecorino into the warm polenta and season generously with salt and pepper.",
+          "Spoon polenta into shallow bowls and pile the seared mushrooms on top."
+        ]
+      }
+    ];
+
+    // App State
+    let currentState = 1; // 1: Empty, 2: Options, 3: Compare, 4: Details, 5: Final Card
+    let userName = "Vitor";
+    let selectedRecipe = RECIPES[0];
+    let customMessages = [];
+
+    // =========================================================================
+    // STATE MANAGEMENT
+    // =========================================================================
+    function setState(newState, recipeId = null) {
+      currentState = newState;
+      if (recipeId) {
+        const found = RECIPES.find(r => r.id === recipeId);
+        if (found) selectedRecipe = found;
+      }
+      render();
+    }
+
+    function updateStatePills() {
+      for (let i = 1; i <= 5; i++) {
+        const btn = document.getElementById(`pill-state-${i}`);
+        if (btn) btn.classList.toggle('active', i === currentState);
+      }
+    }
+
+    function handleEmptyStart(event) {
+      event.preventDefault();
+      const nameInput = document.getElementById('empty-name-input');
+      const promptInput = document.getElementById('empty-prompt-input');
+      if (nameInput && nameInput.value.trim()) {
+        userName = nameInput.value.trim();
+      }
+      if (promptInput && promptInput.value.trim()) {
+        // Store custom first message if user typed something new
+        customMessages = [];
+      }
+      setState(2);
+    }
+
+    function handleChatSubmit(event) {
+      event.preventDefault();
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.value = "";
+      customMessages.push({
+        role: "user",
+        text,
+        time: getCurrentTimeLabel()
+      });
+
+      // Simple conversational response for realism
+      const lower = text.toLowerCase();
+      let reply = "Got it! I can refine these recipes for time or carbs, compare any two side by side, or open the full details whenever you're ready.";
+      let intent = "follow_up_refinement";
+
+      if (lower.includes("compare")) {
+        setState(3);
+        return;
+      } else if (lower.includes("detail") || lower.includes("ingredient") || lower.includes("step")) {
+        setState(4);
+        return;
+      } else if (lower.includes("choose") || lower.includes("pick") || lower.includes("make")) {
+        setState(5);
+        return;
+      }
+
+      customMessages.push({
+        role: "assistant",
+        text: reply,
+        time: getCurrentTimeLabel(),
+        traceIntent: intent
+      });
+
+      renderChatThread();
+      const viewport = document.getElementById('chat-viewport');
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+
+    function getCurrentTimeLabel() {
+      const now = new Date();
+      return now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    // =========================================================================
+    // TRACE MODAL
+    // =========================================================================
+    function openTraceModal(intent = "recommend_recipes") {
+      const payload = {
+        trace_id: "tst_" + Math.random().toString(16).slice(2, 10),
+        model: "tasty-assistant-v3",
+        latency_ms: 482,
+        token_usage: { prompt: 342, completion: 189, total: 531 },
+        language_detected: "en-US",
+        memory_retrieved: {
+          name: userName,
+          diet: "vegetarian",
+          carb_preference: "low"
+        },
+        intent: intent,
+        candidates_scored: 3
+      };
+      document.getElementById('trace-json').textContent = JSON.stringify(payload, null, 2);
+      document.getElementById('trace-modal').classList.remove('hidden');
+    }
+
+    function closeTraceModal() {
+      document.getElementById('trace-modal').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // UI HELPERS
+    // =========================================================================
+    function getCarbBadgeClasses(level) {
+      if (level === "Low") return "bg-[var(--accent-olive-tint)] text-[var(--accent-olive)]";
+      if (level === "Medium") return "bg-[var(--accent-apricot-tint)] text-[var(--accent-apricot)]";
+      return "bg-[var(--accent-high-carb-tint)] text-[var(--accent-high-carb)]";
+    }
+
+    function getCarbBorderClass(level) {
+      if (level === "Low") return "carb-border-low";
+      if (level === "Medium") return "carb-border-medium";
+      return "carb-border-high";
+    }
+
+    function renderTraceFooter(timeLabel, intent) {
+      return `
+        <div class="mt-1.5 flex items-center gap-2 text-[11px] font-trace text-[var(--text-muted)]">
+          <span>${timeLabel}</span>
+          <span aria-hidden="true">·</span>
+          <button onclick="openTraceModal('${intent}')" class="hover:text-[var(--accent-apricot)] underline decoration-dotted underline-offset-2 transition-colors">
+            trace
+          </button>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MAIN RENDER
+    // =========================================================================
+    function render() {
+      updateStatePills();
+
+      const pill = document.getElementById('remembered-pill');
+      const pillText = document.getElementById('remembered-pill-text');
+      const composerWrap = document.getElementById('bottom-composer-wrap');
+      const drawer = document.getElementById('right-drawer');
+
+      if (currentState === 1) {
+        pill.classList.add('hidden');
+        pill.classList.remove('flex');
+        composerWrap.classList.add('hidden');
+        drawer.classList.add('hidden');
+        renderEmptyState();
+      } else {
+        pillText.textContent = `Remembered: ${userName} • Vegetarian • Low Carb`;
+        pill.classList.remove('hidden');
+        pill.classList.add('flex');
+        composerWrap.classList.remove('hidden');
+
+        if (currentState === 4 || currentState === 5) {
+          drawer.classList.remove('hidden');
+          renderDrawer();
+        } else {
+          drawer.classList.add('hidden');
+        }
+
+        renderChatThread();
+      }
+    }
+
+    // =========================================================================
+    // STATE 1: EMPTY STATE
+    // =========================================================================
+    function renderEmptyState() {
+      const viewport = document.getElementById('chat-viewport');
+      viewport.innerHTML = `
+        <div class="h-full flex flex-col items-center justify-center animate-fade-up px-2">
+          <div class="w-full max-w-lg text-center">
+            <h1 class="font-lora text-4xl md:text-[42px] leading-tight text-[var(--text-cocoa)] mb-3">
+              Welcome to the kitchen
+            </h1>
+            <p class="text-sm md:text-[15px] text-[var(--text-sandstone)] leading-relaxed mb-9 max-w-md mx-auto">
+              Tell me what you’re craving in any language. I’ll suggest recipes tailored to your taste and remember your preferences next time.
+            </p>
+
+            <form onsubmit="handleEmptyStart(event)" class="bg-[var(--surface-ivory)] border border-[var(--surface-border)] rounded-2xl p-6 shadow-[var(--shadow-card)] text-left space-y-5">
+              <div>
+                <label for="empty-name-input" class="block text-xs font-medium text-[var(--text-sandstone)] mb-1.5">
+                  What should I call you?
+                </label>
+                <input
+                  id="empty-name-input"
+                  type="text"
+                  value="${userName}"
+                  placeholder="Your name"
+                  class="w-full bg-[var(--bg-buttercream)] border border-[var(--surface-border)] focus:border-[var(--accent-apricot)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-cocoa)] outline-none transition-colors"
+                />
+              </div>
+
+              <div>
+                <label for="empty-prompt-input" class="block text-xs font-medium text-[var(--text-sandstone)] mb-1.5">
+                  What would you like to eat?
+                </label>
+                <div class="flex items-center gap-2 bg-[var(--bg-buttercream)] border border-[var(--surface-border)] focus-within:border-[var(--accent-apricot)] rounded-xl p-1.5 pl-4 transition-colors">
+                  <input
+                    id="empty-prompt-input"
+                    type="text"
+                    placeholder="Describe a meal in English, Spanish, Portuguese..."
+                    class="flex-1 bg-transparent text-sm text-[var(--text-cocoa)] placeholder:text-[var(--text-muted)] outline-none"
+                  />
+                  <button type="submit" class="bg-[var(--accent-apricot)] hover:bg-[var(--accent-apricot-hover)] text-white text-xs font-medium px-4 py-2.5 rounded-lg transition-colors shrink-0">
+                    Start
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // STATES 2 & 3 (+ CHAT STREAM FOR 4 & 5)
+    // =========================================================================
+    function renderChatThread() {
+      const viewport = document.getElementById('chat-viewport');
+      const r1 = RECIPES[0], r2 = RECIPES[1];
+      const isDrawerOpen = currentState === 4 || currentState === 5;
+
+      viewport.innerHTML = `
+        <div class="mx-auto space-y-7 pb-6" style="max-width: ${isDrawerOpen ? '100%' : 'var(--chat-max-width)'};">
+          <!-- Assistant Memory Greeting -->
+          <div class="animate-fade-up">
+            <p class="text-[15px] leading-relaxed text-[var(--text-cocoa)]">
+              Welcome back, ${userName}. I remember you’re <strong>vegetarian</strong> and prefer <strong>low-carb</strong> meals. What sounds good tonight?
+            </p>
+            ${renderTraceFooter("11:02 AM", "session_memory_init")}
+          </div>
+
+          <!-- User Message -->
+          <div class="flex justify-end animate-fade-up">
+            <div class="bg-[var(--text-cocoa)] text-[var(--bg-buttercream)] text-sm px-4 py-2.5 rounded-2xl rounded-br-sm max-w-[80%] shadow-sm">
+              I want a low-carb Italian dinner
+            </div>
+          </div>
+
+          <!-- Assistant Reply with 3 Horizontal Recipe Strips -->
+          <div class="animate-fade-up">
+            <p class="text-[15px] leading-relaxed text-[var(--text-cocoa)] mb-4">
+              Here are three comforting vegetarian Italian ideas, ordered by carb level and cooking time:
+            </p>
+
+            <div class="space-y-3">
+              ${RECIPES.map(r => `
+                <article class="bg-[var(--surface-ivory)] border border-[var(--surface-border)] hover:border-[var(--surface-border-hover)] ${getCarbBorderClass(r.carbLevel)} rounded-xl p-4 shadow-[var(--shadow-card)] transition-all">
+                  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <h3 class="font-lora font-semibold text-[17px] leading-snug text-[var(--text-cocoa)]">
+                        ${r.title}
+                      </h3>
+                      <div class="mt-2 flex items-center flex-wrap gap-2 text-xs text-[var(--text-sandstone)]">
+                        <span class="font-medium text-[var(--text-cocoa)]">${r.totalTime}</span>
+                        <span aria-hidden="true">·</span>
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-medium ${getCarbBadgeClasses(r.carbLevel)}">
+                          ${r.carbLevel} carb (${r.carbGrams})
+                        </span>
+                        ${r.tags.map(tag => `
+                          <span class="px-2 py-0.5 rounded-full text-[11px] bg-[var(--accent-olive-tint)] text-[var(--accent-olive)] font-medium">
+                            ${tag}
+                          </span>
+                        `).join('')}
+                      </div>
+                    </div>
+
+                    <div class="flex items-center gap-3 shrink-0 text-xs font-medium">
+                      <button onclick="setState(4, '${r.id}')" class="text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)] underline decoration-[var(--surface-border)] underline-offset-4 transition-colors">
+                        View details
+                      </button>
+                      <button onclick="setState(5, '${r.id}')" class="text-[var(--accent-apricot)] hover:text-[var(--accent-apricot-hover)] transition-colors">
+                        Choose this →
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              `).join('')}
+            </div>
+
+            ${renderTraceFooter("11:02 AM", "recommend_recipes")}
+          </div>
+
+          <!-- STATE 3: SIDE-BY-SIDE COMPARISON -->
+          ${currentState >= 3 ? `
+            <div class="flex justify-end animate-fade-up">
+              <div class="bg-[var(--text-cocoa)] text-[var(--bg-buttercream)] text-sm px-4 py-2.5 rounded-2xl rounded-br-sm max-w-[80%] shadow-sm">
+                How does the first compare to the second?
+              </div>
+            </div>
+
+            <div class="animate-fade-up">
+              <div class="bg-[var(--surface-ivory)] border border-[var(--surface-border)] rounded-2xl p-6 shadow-[var(--shadow-card)]">
+                <div class="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[var(--surface-border)] gap-6 sm:gap-0">
+                  <!-- Option 1 -->
+                  <div class="sm:pr-6">
+                    <div class="text-[10px] font-trace uppercase tracking-widest text-[var(--accent-olive)] mb-1">Option 1 · Faster</div>
+                    <h4 class="font-lora font-semibold text-lg text-[var(--text-cocoa)] leading-snug mb-5">${r1.title}</h4>
+                    <div class="grid grid-cols-2 gap-y-5 gap-x-4">
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--accent-apricot)]">${r1.totalTime}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">Total time</div>
+                      </div>
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--accent-olive)]">${r1.carbLevel}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">${r1.carbGrams} carbs</div>
+                      </div>
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--text-cocoa)]">${r1.ingredientsCount}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">Ingredients</div>
+                      </div>
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--text-cocoa)]">${r1.stepsCount}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">Steps</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Option 2 -->
+                  <div class="pt-6 sm:pt-0 sm:pl-6">
+                    <div class="text-[10px] font-trace uppercase tracking-widest text-[var(--text-sandstone)] mb-1">Option 2 · Heartier</div>
+                    <h4 class="font-lora font-semibold text-lg text-[var(--text-cocoa)] leading-snug mb-5">${r2.title}</h4>
+                    <div class="grid grid-cols-2 gap-y-5 gap-x-4">
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--text-cocoa)]">${r2.totalTime}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">Total time</div>
+                      </div>
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--accent-apricot)]">${r2.carbLevel}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">${r2.carbGrams} carbs</div>
+                      </div>
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--text-cocoa)]">${r2.ingredientsCount}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">Ingredients</div>
+                      </div>
+                      <div>
+                        <div class="font-lora text-2xl font-semibold text-[var(--text-cocoa)]">${r2.stepsCount}</div>
+                        <div class="text-xs text-[var(--text-sandstone)]">Steps</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              ${renderTraceFooter("11:03 AM", "compare_options")}
+            </div>
+          ` : ''}
+
+          <!-- Context Message for States 4 & 5 -->
+          ${currentState === 4 ? `
+            <div class="flex justify-end animate-fade-up">
+              <div class="bg-[var(--text-cocoa)] text-[var(--bg-buttercream)] text-sm px-4 py-2.5 rounded-2xl rounded-br-sm max-w-[80%] shadow-sm">
+                Show me the details for ${selectedRecipe.title}
+              </div>
+            </div>
+            <div class="animate-fade-up">
+              <p class="text-[15px] text-[var(--text-cocoa)] leading-relaxed">
+                I’ve opened the ingredients and steps for <strong>${selectedRecipe.title}</strong> in the right drawer so you can scan them without losing the thread.
+              </p>
+              ${renderTraceFooter("11:03 AM", "recipe_details")}
+            </div>
+          ` : ''}
+
+          ${currentState === 5 ? `
+            <div class="flex justify-end animate-fade-up">
+              <div class="bg-[var(--text-cocoa)] text-[var(--bg-buttercream)] text-sm px-4 py-2.5 rounded-2xl rounded-br-sm max-w-[80%] shadow-sm">
+                I’ll go with ${selectedRecipe.title}!
+              </div>
+            </div>
+            <div class="animate-fade-up">
+              <p class="text-[15px] text-[var(--text-cocoa)] leading-relaxed">
+                Great choice, ${userName}. Your full tear-out recipe card with estimated nutrition and a generated dish photo is ready on the right.
+              </p>
+              ${renderTraceFooter("11:04 AM", "choose_recipe")}
+            </div>
+          ` : ''}
+
+          <!-- Any Live Messages Typed by the User -->
+          ${customMessages.map(m => m.role === 'user' ? `
+            <div class="flex justify-end animate-fade-up">
+              <div class="bg-[var(--text-cocoa)] text-[var(--bg-buttercream)] text-sm px-4 py-2.5 rounded-2xl rounded-br-sm max-w-[80%] shadow-sm">
+                ${escapeHTML(m.text)}
+              </div>
+            </div>
+          ` : `
+            <div class="animate-fade-up">
+              <p class="text-[15px] text-[var(--text-cocoa)] leading-relaxed">${escapeHTML(m.text)}</p>
+              ${renderTraceFooter(m.time, m.traceIntent)}
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // STATES 4 & 5: FLOATING RIGHT DRAWER
+    // =========================================================================
+    function renderDrawer() {
+      const drawer = document.getElementById('right-drawer');
+      const r = selectedRecipe;
+
+      if (currentState === 4) {
+        // STATE 4: Typography-Only Editorial Details (NO Image Placeholder)
+        drawer.innerHTML = `
+          <div class="p-8 md:p-10 animate-drawer-in">
+            <div class="flex items-center justify-between mb-8">
+              <span class="font-trace text-[11px] uppercase tracking-widest text-[var(--accent-apricot)]">Recipe Details</span>
+              <button onclick="setState(2)" class="text-xs text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)] px-2 py-1 rounded-lg hover:bg-[var(--bg-buttercream)] transition-colors">
+                Close ✕
+              </button>
+            </div>
+
+            <h2 class="font-lora text-3xl leading-tight text-[var(--text-cocoa)] mb-3">
+              ${r.title}
+            </h2>
+
+            <div class="flex items-center gap-4 text-xs text-[var(--text-sandstone)] mb-8 pb-6 border-b border-[var(--surface-border)]">
+              <span>Prep: <strong class="text-[var(--text-cocoa)] font-medium">${r.prepTime}</strong></span>
+              <span>·</span>
+              <span>Cook: <strong class="text-[var(--text-cocoa)] font-medium">${r.cookTime}</strong></span>
+              <span>·</span>
+              <span>Total: <strong class="text-[var(--text-cocoa)] font-medium">${r.totalTime}</strong></span>
+            </div>
+
+            <!-- Ingredients List -->
+            <div class="mb-9">
+              <h3 class="font-lora font-semibold text-base text-[var(--text-cocoa)] mb-4">Ingredients</h3>
+              <ul class="space-y-2.5 text-sm text-[var(--text-cocoa)] leading-relaxed">
+                ${r.ingredients.map(item => `
+                  <li class="flex items-start gap-3">
+                    <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent-apricot)] mt-2 shrink-0"></span>
+                    <span>${item}</span>
+                  </li>
+                `).join('')}
+              </ul>
+            </div>
+
+            <!-- Numbered Steps -->
+            <div class="mb-10">
+              <h3 class="font-lora font-semibold text-base text-[var(--text-cocoa)] mb-4">Preparation Steps</h3>
+              <ol class="space-y-4 text-sm text-[var(--text-cocoa)] leading-relaxed">
+                ${r.steps.map((step, i) => `
+                  <li class="flex gap-3.5">
+                    <span class="font-lora font-semibold text-[var(--accent-apricot)] shrink-0">${i + 1}.</span>
+                    <span>${step}</span>
+                  </li>
+                `).join('')}
+              </ol>
+            </div>
+
+            <button onclick="setState(5, '${r.id}')" class="w-full bg-[var(--accent-apricot)] hover:bg-[var(--accent-apricot-hover)] text-white text-sm font-medium py-3 rounded-xl transition-colors shadow-sm">
+              Choose this recipe
+            </button>
+          </div>
+        `;
+      } else if (currentState === 5) {
+        // STATE 5: Final Tear-Out Recipe Card
+        drawer.innerHTML = `
+          <div class="p-5 md:p-6 animate-drawer-in">
+            <div class="bg-[var(--bg-buttercream)] border border-[var(--surface-border)] rounded-2xl p-6 shadow-sm">
+              <!-- Card Top Header -->
+              <div class="flex items-center justify-between mb-4">
+                <span class="font-trace text-[11px] uppercase tracking-widest text-[var(--accent-olive)]">Chosen Recipe</span>
+                <button onclick="setState(2)" class="text-xs text-[var(--text-sandstone)] hover:text-[var(--text-cocoa)] px-2 py-1 rounded-lg hover:bg-[var(--surface-ivory)] transition-colors">
+                  Close ✕
+                </button>
+              </div>
+
+              <!-- 16:9 Dish Image -->
+              <div class="dish-fallback w-full aspect-video rounded-xl overflow-hidden border border-[var(--surface-border)] mb-5 relative">
+                <img
+                  src="${DISH_IMAGE_URL}"
+                  alt="${r.title}"
+                  class="w-full h-full object-cover"
+                  onerror="this.style.display='none'"
+                />
+              </div>
+
+              <!-- Title & Description -->
+              <h2 class="font-lora text-2xl font-semibold text-[var(--text-cocoa)] leading-snug mb-2">
+                ${r.title}
+              </h2>
+              <p class="text-xs leading-relaxed text-[var(--text-sandstone)] mb-4">
+                ${r.description}
+              </p>
+
+              <!-- Pill Tags -->
+              <div class="flex flex-wrap gap-1.5 mb-5">
+                ${r.tags.map(tag => `
+                  <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-[var(--accent-olive-tint)] text-[var(--accent-olive)]">${tag}</span>
+                `).join('')}
+                <span class="text-[11px] font-medium px-2.5 py-1 rounded-full ${getCarbBadgeClasses(r.carbLevel)}">${r.carbLevel} Carb</span>
+                <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-[var(--surface-ivory)] border border-[var(--surface-border)] text-[var(--text-cocoa)]">${r.totalTime}</span>
+              </div>
+
+              <hr class="border-[var(--surface-border)] my-5" />
+
+              <!-- Ingredients (Compact Pill-Style Checkboxes) -->
+              <div class="mb-6">
+                <h3 class="font-lora font-semibold text-sm text-[var(--text-cocoa)] mb-3">Ingredients</h3>
+                <div class="space-y-2">
+                  ${r.ingredients.map(item => `
+                    <label class="flex items-center gap-2.5 bg-[var(--surface-ivory)] border border-[var(--surface-border)] hover:border-[var(--surface-border-hover)] rounded-xl px-3.5 py-2 text-xs text-[var(--text-cocoa)] cursor-pointer transition-colors">
+                      <input type="checkbox" class="ingredient-check accent-[var(--accent-apricot)] w-3.5 h-3.5 shrink-0" />
+                      <span>${item}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Numbered Steps -->
+              <div class="mb-6">
+                <h3 class="font-lora font-semibold text-sm text-[var(--text-cocoa)] mb-3">Steps</h3>
+                <ol class="space-y-3.5 text-xs leading-relaxed text-[var(--text-cocoa)]">
+                  ${r.steps.map((step, i) => `
+                    <li class="flex gap-2.5">
+                      <span class="font-lora font-semibold text-[var(--accent-apricot)] shrink-0">${i + 1}.</span>
+                      <span>${step}</span>
+                    </li>
+                  `).join('')}
+                </ol>
+              </div>
+
+              <!-- Estimated Nutrition Strip -->
+              <div class="border-t border-[var(--surface-border)] pt-4">
+                <div class="flex items-center justify-between mb-2.5">
+                  <span class="font-trace text-[10px] uppercase tracking-wider text-[var(--text-sandstone)]">Estimated per serving</span>
+                </div>
+                <div class="grid grid-cols-4 gap-2 text-center bg-[var(--surface-ivory)] border border-[var(--surface-border)] rounded-xl p-3">
+                  <div>
+                    <div class="text-sm font-semibold text-[var(--text-cocoa)]">${r.nutrition.calories.replace(' kcal', '')}</div>
+                    <div class="text-[10px] text-[var(--text-sandstone)]">kcal</div>
+                  </div>
+                  <div>
+                    <div class="text-sm font-semibold text-[var(--text-cocoa)]">${r.nutrition.protein}</div>
+                    <div class="text-[10px] text-[var(--text-sandstone)]">Protein</div>
+                  </div>
+                  <div>
+                    <div class="text-sm font-semibold text-[var(--text-cocoa)]">${r.nutrition.carbs}</div>
+                    <div class="text-[10px] text-[var(--text-sandstone)]">Carbs</div>
+                  </div>
+                  <div>
+                    <div class="text-sm font-semibold text-[var(--text-cocoa)]">${r.nutrition.fat}</div>
+                    <div class="text-[10px] text-[var(--text-sandstone)]">Fat</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function escapeHTML(str) {
+      return str.replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    // Boot App
+    window.addEventListener('DOMContentLoaded', () => {
+      render();
+    });
+  </script>
+</body>
+</html>
