@@ -39,6 +39,15 @@ The brief asks to justify each piece. My rule was: something is an agent only if
 | Finalize | LLM call + tools | Get the recipe, estimate nutrition, translate, format. Always the same steps, so no loop. |
 | Image | Tool | One call for the final recipe. |
 
+## What the search agent decides, and what code decides
+
+The search agent is the agentic part, but I didn't want its rules to depend on the model following a prompt. So the split is:
+
+- **The model decides:** the English query, whether words like "quick" mean a time limit, which results actually fit the request, and which 2-3 to pick.
+- **Code decides:** the filters the user gave always win, diet is never dropped, each extra search loosens exactly one filter in a fixed order (cuisine, then time +50%, then carb one step), at most 3 searches, excluded recipes are removed before the model sees them, and the candidates' title, time and carb come from the search results, not from the model. Any id the model invents is dropped.
+
+This keeps the loop flexible where judgment helps, and predictable where a mistake would break the user's constraints. It also makes the agent testable: with a scripted model, the tests check real rules instead of only checking their own script.
+
 ## Where the conversation lives (memory)
 
 TODO after `add-orchestrator` and `add-memory`. Plan: the orchestrator owns the state (language, constraints, current options, chosen recipe), saved per conversation by the LangGraph checkpointer. At the end of a session, lasting preferences are summarized into a per-user store and loaded next time.
@@ -55,10 +64,10 @@ Image generation is a single call used in one place, so an MCP server would just
 
 ## Data
 
-RecipeNLG has ~2.2M recipes, but no cooking time, nutrition, cuisine or diet. The assistant needs exactly those to handle "low-carb", "Italian" or "quick", so the pipeline derives them with simple rules, no LLM:
+RecipeNLG has ~2.2M recipes, but no cooking time, nutrition, cuisine or diet. The assistant needs exactly those to handle "low-carb", "Italian" or "quick", so the pipeline derives them, mostly with simple rules:
 
 - **Time:** adds up the time mentions in the directions ("bake 1 hour, rest 15 minutes" is 75). Handles ranges, fractions, words ("an hour") and "overnight", skips "every 5 minutes". About 18% of recipes have no time mentioned and get a 30-minute default, marked as estimated.
-- **Carb level:** counts high-carb ingredients by their last word, so "brown sugar" counts and "sugar snap peas" doesn't.
+- **Carb level:** started as a keyword rule on ingredient names, and was later replaced by grams of carbs estimated by an LLM (see Challenges). The rule label is kept for comparison.
 - **Cuisine:** keyword scoring, title words count double.
 - **Diet tags:** vegetarian, vegan and gluten free, reading both the ingredient names and the ingredient lines. When unsure, no tag: wrongly calling something vegan is worse than missing it.
 
@@ -90,7 +99,9 @@ Spec-driven with OpenSpec. Every change starts as a proposal and a spec with WHE
 - Matching any word made "sugar snap peas" count as sugar. Switched to matching the last word of each ingredient.
 - The singular-form helper turned "cookies" into "cooky", so cookies never counted as high-carb. Only a test on real data caught it.
 - "Chocolate cake mix" ends in "mix" and slipped through as low carb until sweets and mixes were added. Side effect: savory mixes like taco seasoning now count too.
-- About 2.3% of "low" carb recipes are still wrong (ice-cream desserts, puddings, mixes hidden by garbled NER). Fixing it properly would mean parsing the ingredient lines, so I accepted it as a known limit and the search agent gets a chance to skip obvious misses.
+- About 2.3% of "low" carb recipes were still wrong (ice-cream desserts, puddings, mixes hidden by garbled NER), and testing the search agent showed more: pasta only in the ingredient lines, calzones and sandwiches tagged low carb.
+
+**So I replaced the carb rule with LLM labels.** I had ruled out LLM calls in the pipeline to save budget, but the numbers said otherwise. gpt-4o-mini estimates grams of carbs per serving for 20 recipes per call, and code turns the grams into low (below 20 g), medium (up to 45 g) or high. A trial on 200 recipes projected the cost first. The full run took 14 minutes and cost $0.84 for all 30k recipes, with results saved as they came and a $3 stop. The rules and the LLM agreed on only 51% of recipes, and recipes with pasta, cake, pizza or sandwich in the title labeled low dropped from 451 to 76 (mostly sauces and spaghetti squash). The rule label is kept next to the new one for comparison. Rules first, then an LLM where rules weren't enough, measured on the same checks.
 
 **Memory.** The first full run held ~6 GB while cleaning and stalled the laptop. Filtering on list lengths first and only building real lists for the ~788k survivors brought the peak down to 1.6 GB.
 
