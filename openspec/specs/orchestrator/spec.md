@@ -25,11 +25,11 @@ The orchestrator SHALL detect the language with a plain function (no LLM), choos
 - **THEN** the reply is in English
 
 ### Requirement: Language switching
-If the first message is detected below 0.9 confidence, the language SHALL be provisional and the next message of 4 or more words sets it. After that, the language SHALL switch only on a message of 6 or more words, or after two messages in a row in the new language.
+If the first message is detected below 0.9 confidence, the language SHALL be provisional and replies are in English until the next message of 4 or more words sets it. After that, the language SHALL switch only on a message of 6 or more words, or after two messages in a row in the new language.
 
 #### Scenario: Unsure first message
 - **WHEN** the first message is detected below 0.9 confidence and the next is "quiero algo con pollo"
-- **THEN** the chat's language is Spanish from the second reply on
+- **THEN** the first reply is in English and the chat's language is Spanish from the second reply on
 
 #### Scenario: Short message doesn't switch
 - **WHEN** a Portuguese chat gets "Qual delas demora menos?" and it's detected as Spanish

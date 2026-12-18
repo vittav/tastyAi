@@ -33,11 +33,11 @@ The system SHALL expose recipe data to agents only through a FastMCP server that
 - **THEN** the tool returns an empty list
 
 ### Requirement: Get a recipe
-`get_recipe(id)` SHALL return the full recipe (title, ingredients, directions, time, carb level, cuisine, diet tags, link).
+`get_recipe(id)` SHALL return the full recipe (title, ingredients, directions, time, carb level, carbs per serving, cuisine, diet tags, link).
 
 #### Scenario: Existing id
 - **WHEN** `get_recipe` gets a loaded id
-- **THEN** it returns the full recipe with ingredients and directions
+- **THEN** it returns the full recipe with ingredients, directions and `carbs_g`
 
 #### Scenario: Unknown id
 - **WHEN** `get_recipe` gets an id that doesn't exist
