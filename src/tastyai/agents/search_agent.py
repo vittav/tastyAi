@@ -38,7 +38,12 @@ from tastyai.agents.search_models import (
     SearchRequest,
     SearchResult,
 )
-from tastyai.agents.search_rules import grounded_reason, has_time_word, is_high_carb_title
+from tastyai.agents.search_rules import (
+    grounded_reason,
+    has_time_word,
+    is_high_carb_title,
+    is_junk_title,
+)
 from tastyai.store.recipe_store import CARB_LEVELS
 
 MAX_SEARCHES = 3
@@ -116,11 +121,16 @@ def _format_results(run: _Run, filters: Filters, results: list[dict[str, Any]]) 
         f"Filters: {filters.model_dump(exclude_none=True) or 'none'}. "
         f"Loosened so far: {run.loosened or 'nothing'}."
     )
+    if run.loosened:
+        header += " Loosened filters no longer matter: pick the best fits for the request."
     if not results:
         return f"{header}\nNo results."
+    show_cuisine = "cuisine" not in run.loosened  # a dropped cuisine can't be preferred
     lines = [
-        f"- id {r['id']}: {r['title']} | cuisine {r['cuisine']} | {r['total_time_min']} min | "
-        f"carbs {r['carb_level']} | diet {', '.join(r['diet_tags']) or '-'}"
+        f"- id {r['id']}: {r['title']} | "
+        + (f"cuisine {r['cuisine']} | " if show_cuisine else "")
+        + f"{r['total_time_min']} min | carbs {r['carb_level']} | "
+        f"diet {', '.join(r['diet_tags']) or '-'}"
         for r in results
     ]
     return "\n".join([header, *lines])
@@ -177,6 +187,7 @@ def _tools(run: _Run, mcp_search: BaseTool) -> list[BaseTool]:
         ]
         if low_carb:  # the carb tag misses pasta etc. that is only in the ingredient lines
             results = [r for r in results if not is_high_carb_title(r["title"])]
+        results = [r for r in results if not is_junk_title(r["title"])]  # "A Meal"
         results = results[:RESULTS_PER_SEARCH]
         run.seen.update({r["id"]: r for r in results})
         return _format_results(run, filters, results)

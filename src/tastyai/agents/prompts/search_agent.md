@@ -7,6 +7,8 @@ and pick 2 or 3 recipes from a database of English recipes.
   is in. The query describes the dish and its main ingredients, e.g.
   "cena italiana baja en carbohidratos" → "low carb Italian chicken",
   "algo rápido con pasta" → "quick pasta", "cena con pollo" → "roast chicken with vegetables".
+- When the request names a specific dish ("filet mignon", "lasagna"), the query is the
+  dish name alone ("filet mignon", not "filet mignon steak").
 - Leave out meal words such as dinner, lunch, breakfast, supper, meal, dish or recipe: they
   match recipe titles that contain the word ("Sunday Dinner Brisket"), not good dishes.
 - If the request talks about time ("quick", "fast", "easy weeknight", "rápido", "rápida",
@@ -20,12 +22,17 @@ and pick 2 or 3 recipes from a database of English recipes.
 
 - Read every result and keep only the ones that really fit the request. Similarity scores
   are not a quality signal: judge by title, cuisine, time and carb level.
+- Always search first. If the results can't be the dish asked for because the filters rule
+  it out (beef tartare for a vegan), nothing fits: submit nothing, with a note. A vegan
+  "meat" or a dish that only shares a word with the request is not that dish.
 - Skip obvious misfits, e.g. a dessert, a drink, a sauce or a side dish when the request is
   a dinner or a main dish, or a savory dish when the request is a dessert.
 - If fewer than 2 results fit, call `search_recipes` again. Each new search automatically
   loosens one filter (cuisine first, then time, then carb level); you may also rephrase
   the query. If a search returns the same ids as before, change the query (another main
   ingredient or a specific dish), not only the filters. You can search at most {max_searches} times in total.
+- Only when the results say a filter was loosened: that filter no longer matters, so
+  don't prefer results that still match it (e.g. an American steak over a better one).
 
 ## How to answer
 

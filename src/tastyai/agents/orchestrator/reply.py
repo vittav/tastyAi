@@ -42,6 +42,23 @@ def loosened_notes(result: SearchResult, given: Any) -> list[str]:
     return notes
 
 
+SHORT_ANSWER_WORDS = 3  # "não", "ok", "sim", "hmm"
+
+
+def _short_answer_note(message: str) -> str:
+    return (
+        f'The user gave a short answer ("{message}") about the options on screen: ask what '
+        "they'd change about them (time, carbs, an ingredient). Don't ask what they'd like "
+        "to eat as if starting over."
+    )
+
+
+ONE_OPTION_NOTE = (
+    "Only one option was found: present it as the one found and offer to search "
+    "differently. Don't ask which one they prefer."
+)
+
+
 def build_facts(state: ChatState, message: str) -> dict[str, Any]:
     understanding = state.get("understanding")
     facts: dict[str, Any] = {
@@ -50,7 +67,11 @@ def build_facts(state: ChatState, message: str) -> dict[str, Any]:
         "intent": understanding.intent if understanding else "other",
         "constraints": state["constraints"].model_dump(exclude_none=True),
     }
+    notes = list(state.get("notes") or [])
     result = state.get("search_result")
+    shown = state.get("last_options") or []
+    chosen_shown = state.get("chosen_id") in {o.id for o in shown}
+    short = len(message.split()) <= SHORT_ANSWER_WORDS
     if result is not None:
         facts["options"] = [_option(i, o) for i, o in enumerate(state["last_options"], 1)]
         facts["search"] = {
@@ -58,18 +79,25 @@ def build_facts(state: ChatState, message: str) -> dict[str, Any]:
             "loosened": result.loosened,
             "note": result.note,
         }
-    elif state.get("last_options") and facts["intent"] != "other":  # off topic: don't relist
-        facts["options_on_screen"] = [_option(i, o) for i, o in enumerate(state["last_options"], 1)]
+        if len(shown) == 1:
+            notes.append(ONE_OPTION_NOTE)
+    elif shown and (facts["intent"] != "other" or short):  # off topic: don't relist
+        facts["options_on_screen"] = [_option(i, o) for i, o in enumerate(shown, 1)]
+        if facts["intent"] == "other" and not chosen_shown:
+            notes.append(_short_answer_note(message))
     if state.get("comparison") is not None:
         facts["comparison"] = state["comparison"]
     if state.get("chosen") is not None:
         facts["chosen"] = state["chosen"].model_dump()
+    details = state.get("details")
+    if details is not None:
+        facts["details"] = details.model_dump(include={"title", "total_time_min"})
     recipe = state.get("final_recipe")
     if recipe is not None:
         facts["final_recipe"] = recipe.model_dump(
             include={"title", "description", "total_time_min", "time_is_estimated", "nutrition"}
         )
-    facts["notes"] = list(state.get("notes") or [])
+    facts["notes"] = notes
     return facts
 
 

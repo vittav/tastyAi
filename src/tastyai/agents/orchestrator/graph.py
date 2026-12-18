@@ -1,6 +1,6 @@
 """The orchestrator: a LangGraph graph that owns the conversation state and routes each turn.
 
-start (language) -> understand -> search | compare | choose | other -> reply
+start (language) -> understand -> search | compare | choose | details | other -> reply
 """
 
 from collections.abc import Awaitable, Callable
@@ -13,10 +13,15 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
-from tastyai.agents.finalize import FinalRecipe
+from tastyai.agents.finalize import FinalRecipe, render_recipe
 from tastyai.agents.orchestrator.language import update_language
 from tastyai.agents.orchestrator.reply import build_facts, loosened_notes, write_reply
-from tastyai.agents.orchestrator.rules import apply_relative, merge_constraints, resolve_options
+from tastyai.agents.orchestrator.rules import (
+    apply_relative,
+    merge_constraints,
+    names_a_cuisine,
+    resolve_options,
+)
 from tastyai.agents.orchestrator.state import ChatState, Option
 from tastyai.agents.orchestrator.understand import understand
 from tastyai.agents.search_models import Filters, SearchRequest, SearchResult
@@ -37,6 +42,7 @@ CHECKPOINT_TYPES = [
 SearchFn = Callable[[SearchRequest, list | None], Awaitable[SearchResult]]
 CompareFn = Callable[[list[int]], Awaitable[dict[str, Any]]]
 FinalizeFn = Callable[[Option, str, list | None], Awaitable[FinalRecipe]]
+DetailsFn = FinalizeFn  # the same card, without an image and without choosing
 
 
 @dataclass
@@ -46,12 +52,15 @@ class Deps:
     search: SearchFn  # the search agent, on the chat's MCP connection
     compare: CompareFn  # MCP compare_recipes
     finalize: FinalizeFn | None = None  # get_recipe + format call + image; None: only confirm
+    details: DetailsFn | None = None  # get_recipe + format call, no image
 
 
 @dataclass
 class TurnResult:
     reply: str
     recipe: FinalRecipe | None = field(default=None)
+    options: list[Option] | None = None  # the new options, when this turn searched
+    details: FinalRecipe | None = None  # an option's details, when this turn showed them
     trace_id: str | None = None
     trace_url: str | None = None
 
@@ -84,6 +93,7 @@ def build_graph(deps: Deps) -> StateGraph:
             "options_shown": state.get("options_shown", []),
             "last_options": shown,
             "chosen_id": state.get("chosen_id"),
+            "details_id": state.get("details_id"),
             "choices": state.get("choices", []),
             "remembered_note": None,  # only for the first reply
             # turn fields
@@ -91,6 +101,7 @@ def build_graph(deps: Deps) -> StateGraph:
             "search_result": None,
             "comparison": None,
             "chosen": None,
+            "details": None,
             "final_recipe": None,
             "notes": [state["remembered_note"]] if state.get("remembered_note") else [],
             "reply_facts": None,
@@ -104,8 +115,16 @@ def build_graph(deps: Deps) -> StateGraph:
             state["messages"][:-1],
             state["constraints"],
             config=config,
+            food_request=state.get("request"),
         )
-        return {"understanding": result}
+        update: dict = {}
+        if result.constraints.cuisine and not names_a_cuisine(_message(state)):
+            # a cuisine guessed from a dish name ("filet mignon" -> american) isn't asked for
+            update["constraints"] = result.constraints.model_copy(update={"cuisine": None})
+        new_food = result.food_request and result.food_request != state.get("request")
+        if result.intent == "other" and new_food:
+            update["intent"] = "refine"  # a food preference is never "other"
+        return {"understanding": result.model_copy(update=update)}
 
     def route(state: ChatState) -> str:
         intent = state["understanding"].intent
@@ -124,11 +143,10 @@ def build_graph(deps: Deps) -> StateGraph:
             constraints, notes = apply_relative(
                 constraints, u.relative_changes, meant[0] if meant else None, state["last_options"]
             )
-        if refine:
-            request = f"{state.get('request') or ''}\nFollow-up: {message}".strip()
-            exclude = [o.id for o in state["options_shown"]]
-        else:
-            request, exclude = message, []
+        previous = state.get("request")
+        running = u.food_request or (previous if refine and previous else message)
+        request = running if message in running else f"{running}\nLatest message: {message}"
+        exclude = [o.id for o in state["options_shown"]] if refine else []
 
         result = await deps.search(
             SearchRequest(request=request, constraints=constraints, exclude_ids=exclude),
@@ -138,7 +156,8 @@ def build_graph(deps: Deps) -> StateGraph:
         seen = {o.id for o in state["options_shown"]}
         return {
             "constraints": constraints,
-            "request": state.get("request") if refine else message,
+            "request": running,
+            "details_id": None,
             "search_result": result,
             "last_options": options,
             "options_shown": state["options_shown"] + [o for o in options if o.id not in seen],
@@ -163,6 +182,10 @@ def build_graph(deps: Deps) -> StateGraph:
         meant, invalid = resolve_options(state["understanding"].options, options)
         if invalid or not options:
             return {"notes": state["notes"] + [_invalid_note(invalid or [1], options)]}
+        if not meant:  # "quero essa": the one just detailed, or the only one
+            meant = [o for o in options if o.id == state.get("details_id")]
+            if not meant and len(options) == 1:
+                meant = list(options)
         if len(meant) != 1:
             return {
                 "notes": state["notes"]
@@ -183,12 +206,30 @@ def build_graph(deps: Deps) -> StateGraph:
                 ]
         return update
 
+    async def details_node(state: ChatState, config: RunnableConfig) -> dict:
+        options = state["last_options"]
+        meant, invalid = resolve_options(state["understanding"].options, options)
+        if invalid or not options:
+            return {"notes": state["notes"] + [_invalid_note(invalid or [1], options)]}
+        if not meant and len(options) == 1:
+            meant = list(options)
+        if len(meant) != 1 or deps.details is None:
+            return {
+                "notes": state["notes"]
+                + ["It isn't clear which option the user wants details on: ask which one."]
+            }
+        option = meant[0]
+        details = await deps.details(option, state["language"], config.get("callbacks"))
+        return {"details": details, "details_id": option.id}
+
     async def other_node(state: ChatState) -> dict:
         return {}
 
     async def reply_node(state: ChatState, config: RunnableConfig) -> dict:
         facts = build_facts(state, _message(state))
         text = await write_reply(deps.reply_model, facts, config=config)
+        if state.get("details") is not None:  # the card, then the question in the reply
+            text = f"{render_recipe(state['details'])}\n\n{text}"
         return {"messages": [AIMessage(text)], "reply_facts": facts}
 
     graph = StateGraph(ChatState)
@@ -197,12 +238,14 @@ def build_graph(deps: Deps) -> StateGraph:
     graph.add_node("search", search_node)
     graph.add_node("compare", compare_node)
     graph.add_node("choose", choose_node)
+    graph.add_node("details", details_node)
     graph.add_node("other", other_node)
     graph.add_node("reply", reply_node)
     graph.add_edge(START, "start")
     graph.add_edge("start", "understand")
-    graph.add_conditional_edges("understand", route, ["search", "compare", "choose", "other"])
-    for node in ("search", "compare", "choose", "other"):
+    routes = ["search", "compare", "choose", "details", "other"]
+    graph.add_conditional_edges("understand", route, routes)
+    for node in routes:
         graph.add_edge(node, "reply")
     graph.add_edge("reply", END)
     return graph
@@ -232,7 +275,13 @@ class Orchestrator:
         config = {"configurable": {"thread_id": thread_id}, "callbacks": callbacks or []}
         inputs = {**(initial or {}), "messages": [HumanMessage(text)]}
         state = await self.graph.ainvoke(inputs, config=config)
-        return TurnResult(str(state["messages"][-1].content), state.get("final_recipe"))
+        searched = state.get("search_result") is not None
+        return TurnResult(
+            str(state["messages"][-1].content),
+            state.get("final_recipe"),
+            options=list(state["last_options"]) if searched else None,
+            details=state.get("details"),
+        )
 
     async def send(self, text: str, thread_id: str = "chat", callbacks: list | None = None) -> str:
         return (await self.send_turn(text, thread_id, callbacks)).reply

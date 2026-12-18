@@ -1,5 +1,6 @@
 """Qdrant collection setup, batch loading, and the RecipeStore used by the MCP server."""
 
+import re
 from collections.abc import Callable, Sequence
 
 from qdrant_client import QdrantClient, models
@@ -18,6 +19,17 @@ INDEXED_FIELDS = {
 }
 CARB_LEVELS: tuple[CarbLevel, ...] = ("low", "medium", "high")
 
+# Full-text index on the title, for dishes the embedding model doesn't know ("filet mignon").
+TITLE_INDEX = models.TextIndexParams(
+    type=models.TextIndexType.TEXT, tokenizer=models.TokenizerType.WORD, lowercase=True
+)
+# Words left out of the title match: they say nothing about the dish.
+TITLE_STOPWORDS = frozenset(
+    "a an the and or with without of in on for to from at by my our some any "
+    "dinner dinners lunch lunches breakfast supper brunch meal meals dish dishes food "
+    "recipe recipes".split()
+)
+
 
 def ensure_collection(
     client: QdrantClient, collection: str, dim: int, recreate: bool = False
@@ -26,6 +38,7 @@ def ensure_collection(
     if recreate and client.collection_exists(collection):
         client.delete_collection(collection)
     if client.collection_exists(collection):
+        ensure_title_index(client, collection)
         return
     client.create_collection(
         collection,
@@ -35,6 +48,14 @@ def ensure_collection(
         client.create_payload_index(
             collection, field_name=field, field_schema=models.PayloadSchemaType(schema)
         )
+    ensure_title_index(client, collection)
+
+
+def ensure_title_index(client: QdrantClient, collection: str) -> None:
+    """Add the full-text title index to a collection that lacks it. Nothing is re-embedded."""
+    if "title" in (client.get_collection(collection).payload_schema or {}):
+        return
+    client.create_payload_index(collection, field_name="title", field_schema=TITLE_INDEX)
 
 
 def load_recipes(
@@ -86,6 +107,19 @@ def build_filter(
     return models.Filter(must=must) if must else None
 
 
+def title_words(query: str) -> list[str]:
+    """The query's main words: lowercase, without articles, little words and meal words."""
+    words = re.findall(r"[^\W_]+", query.lower())
+    return [w for w in dict.fromkeys(words) if w not in TITLE_STOPWORDS]
+
+
+def _with_title(query_filter: models.Filter | None, words: list[str]) -> models.Filter:
+    """The filters, plus: the title contains every word."""
+    must = list(query_filter.must) if query_filter is not None else []
+    must += [models.FieldCondition(key="title", match=models.MatchText(text=w)) for w in words]
+    return models.Filter(must=must)
+
+
 class RecipeStore:
     """Semantic search with filters over the recipes collection. Only the MCP server uses it."""
 
@@ -105,8 +139,25 @@ class RecipeStore:
         diet: str | None = None,
         limit: int = 5,
     ) -> list[RecipeSummary]:
+        """Recipes whose title has the query's main words first, then the semantic results.
+
+        The same filters apply to both; each list is ranked by similarity.
+        """
         query_filter = build_filter(max_time, carb_level, cuisine, diet)
         [vector] = self.embedder.embed([query])
+        points = []
+        if words := title_words(query):
+            points += self._query(vector, _with_title(query_filter, words), limit)
+        points += self._query(vector, query_filter, limit)
+        unique: dict[int, models.ScoredPoint] = {}
+        for point in points:
+            unique.setdefault(point.id, point)  # a title match keeps its place
+        return [
+            RecipeSummary.model_validate({**point.payload, "score": point.score})
+            for point in list(unique.values())[:limit]
+        ]
+
+    def _query(self, vector: list[float], query_filter: models.Filter | None, limit: int) -> list:
         response = self.client.query_points(
             self.collection,
             query=vector,
@@ -114,10 +165,7 @@ class RecipeStore:
             limit=limit,
             with_payload=True,
         )
-        return [
-            RecipeSummary.model_validate({**point.payload, "score": point.score})
-            for point in response.points
-        ]
+        return response.points
 
     def count(self) -> int:
         return self.client.count(self.collection).count

@@ -55,3 +55,16 @@ async def test_quick_chicken_dinner_on_real_data() -> None:
     assert 2 <= len(result.candidates) <= 3
     assert all(c.total_time_min <= result.filters_used.max_time for c in result.candidates)
     assert result.searches <= 3
+
+
+async def test_dish_name_alone_on_real_data() -> None:
+    """Real data: the title match only finds filet mignon when the query is the dish name."""
+    async with open_mcp_search() as tool:
+        recording = RecordingTool(tool)
+        result = await run_search_agent(
+            SearchRequest(request="lunch with meat, filet mignon maybe"), make_model(), recording
+        )
+
+    queries = [c["query"].lower().strip() for c in recording.calls]
+    assert "filet mignon" in queries, queries
+    assert any("filet mignon" in c.title.lower() for c in result.candidates)

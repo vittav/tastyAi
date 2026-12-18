@@ -1,5 +1,7 @@
 """Constraint rules the orchestrator applies in code."""
 
+import re
+import unicodedata
 from collections.abc import Sequence
 
 from tastyai.agents.orchestrator.state import Option, RelativeChange, UnderstoodConstraints
@@ -62,3 +64,20 @@ def resolve_options(
     found = [options[p - 1] for p in positions if 1 <= p <= len(options)]
     invalid = [p for p in positions if not 1 <= p <= len(options)]
     return found, invalid
+
+
+# Cuisine and country words in the supported languages, as word beginnings (accents removed).
+_CUISINE_WORDS = re.compile(
+    r"\b(?:ital|mexi|mejic|asia|asiat|chin(?:a|e|o)|japa|japo|thai|tailand|core|korea|vietnam"
+    r"|indi(?:a|e|s)|fran(?:c|z|k)|french|mediterr|gre(?:ek|g|c)|grieg|griech|spani|espan"
+    r"|spagn|americ|estadounid|usa\b)"
+)
+
+
+def names_a_cuisine(message: str) -> bool:
+    """True when the message names a cuisine or a country ("italiana", "from Mexico", "Thai").
+
+    The understand step may only set a cuisine then, never from a dish name ("filet mignon").
+    """
+    plain = unicodedata.normalize("NFKD", message).encode("ascii", "ignore").decode().lower()
+    return bool(_CUISINE_WORDS.search(plain))

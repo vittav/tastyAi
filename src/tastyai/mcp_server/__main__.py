@@ -9,11 +9,13 @@ from qdrant_client import QdrantClient
 from tastyai.mcp_server.server import build_server
 from tastyai.store.embedding import FastEmbedder
 from tastyai.store.load import collection_name, qdrant_url
-from tastyai.store.recipe_store import RecipeStore
+from tastyai.store.recipe_store import RecipeStore, ensure_title_index
 
 
 def main() -> None:
-    store = RecipeStore(QdrantClient(url=qdrant_url()), FastEmbedder(), collection_name())
+    client, collection = QdrantClient(url=qdrant_url()), collection_name()
+    ensure_title_index(client, collection)  # once per collection; the 30k recipes stay as they are
+    store = RecipeStore(client, FastEmbedder(), collection)
     build_server(store).run(transport="stdio")
 
 

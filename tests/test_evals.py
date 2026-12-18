@@ -241,6 +241,30 @@ def test_expectations() -> None:
     assert results(other)["expected constraints"] is False
 
 
+def test_details_expected() -> None:
+    from tastyai.agents.finalize import FinalRecipe
+
+    shown = FinalRecipe(
+        id=1, language="pt", title="Filé", description="", total_time_min=30,
+        time_is_estimated=False, ingredients=["1 filé"], steps=["Grelhe."], translated=True,
+        nutrition={},
+    )  # fmt: skip
+    expect = Expect(options="none", details=True)
+    assert results(record(search=False, expect=expect, recipes={}))["expected details"] is False
+    good = record(search=False, expect=expect, recipes={}, details=shown)
+    assert results(good)["expected details"] is True
+    chosen = record(search=False, expect=expect, recipes={}, details=shown, final=shown)
+    assert results(chosen)["expected details"] is False  # details, not a choice
+
+
+def test_meat_case_is_in_the_suite() -> None:
+    [case] = [c for c in load_cases() if c.name == "meat-pt"]
+    assert [t.say for t in case.turns][:3] == [
+        "Estou com vontade de almoçar", "Gosto de coisas com carne", "Filet mignon, talvez",
+    ]  # fmt: skip
+    assert case.turns[3].expect.details
+
+
 def test_cost_from_tokens() -> None:
     usage = {"openai/gpt-4o-mini": {"input_tokens": 1_000_000, "output_tokens": 100_000}}
     assert turn_cost(usage) == pytest.approx(0.15 + 0.06)

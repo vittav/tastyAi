@@ -430,3 +430,85 @@ def test_prompt_says_no_meal_words_and_change_the_query_on_repeats() -> None:
     assert "meal words" in text and "low carb italian chicken" in text
     assert "chicken dinner" not in text and 'dish", "cena' not in text  # old example is gone
     assert "same ids" in text and "change the query" in text
+
+
+# ---------------------------------------------------------------- Junk titles are skipped
+
+
+async def test_generic_title(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, store_recipe(113, "A Meal", "other", 20, "low",
+                                           ner=["chicken", "tomatoes", "basil"]))  # fmt: skip
+    assert 113 in [r.id for r in loaded_store.search("chicken tomatoes basil")]
+
+    result, model = await run(
+        mcp_search,
+        [search_call("chicken tomatoes basil"), submit_call([(113, "a"), (101, "b"), (103, "c")])],
+    )
+
+    assert "A Meal" not in tool_outputs(model)[0]
+    assert [c.id for c in result.candidates] == [101, 103]
+
+
+async def test_short_real_title(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, store_recipe(114, "Poke Salad", "asian", 15, "low",
+                                           ner=["tuna", "rice", "soy sauce"]))  # fmt: skip
+
+    result, model = await run(
+        mcp_search, [search_call("poke salad tuna"), submit_call([(114, "a"), (110, "b")])]
+    )
+
+    assert "Poke Salad" in tool_outputs(model)[0]
+    assert 114 in [c.id for c in result.candidates]
+
+
+async def test_one_word_real_dish(loaded_store, mcp_search) -> None:
+    _add_recipe(loaded_store, store_recipe(115, "Goulash", "other", 60, "medium",
+                                           ner=["beef", "paprika", "onion"]))  # fmt: skip
+
+    result, model = await run(
+        mcp_search, [search_call("goulash"), submit_call([(115, "a"), (101, "b")])]
+    )
+
+    assert "Goulash" in tool_outputs(model)[0]
+    assert 115 in [c.id for c in result.candidates]
+
+
+def test_junk_title_rule() -> None:
+    from tastyai.agents.search_rules import is_junk_title
+
+    junk = ["A Meal", "The Dish", "Recipe", "Dinner", "Lunch Food", "Supper", "The Meals", ""]
+    kept = ["Poke Salad", "Grilled Filet Mignon", "Chicken Dinner", "A Simple Dinner Recipe",
+            "Goulash", "Chili"]  # fmt: skip
+    assert all(is_junk_title(t) for t in junk)
+    assert not any(is_junk_title(t) for t in kept)
+
+
+# ---------------------------------------------------------------- Loosened filters stop mattering
+
+
+async def test_cuisine_dropped(mcp_search) -> None:
+    # No chicken is american: once cuisine is dropped, the agent may pick any cuisine
+    result, model = await run(
+        mcp_search,
+        [search_call("chicken"), search_call("chicken"),
+         submit_call([(107, "better chicken"), (101, "also good")])],
+        cuisine="american",
+    )  # fmt: skip
+
+    first, second = tool_outputs(model)
+    assert "cuisine american" in first or "No results" in first
+    assert "cuisine" not in second.split("\n", 1)[1]  # results no longer show the dropped filter
+    assert "no longer matter" in second
+    assert [c.id for c in result.candidates] == [107, 101]
+
+
+def test_prompt_says_loosened_filters_stop_mattering() -> None:
+    assert "no longer matter" in PROMPT.lower()
+
+
+# ---------------------------------------------------------------- Dish name for title matches
+
+
+def test_prompt_says_to_search_the_dish_name_alone() -> None:
+    text = PROMPT.lower()
+    assert "dish name alone" in text and '"filet mignon"' in text

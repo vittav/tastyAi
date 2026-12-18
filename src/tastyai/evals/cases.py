@@ -30,6 +30,9 @@ class Expect(BaseModel):
     refine: bool = Field(default=False, description="new options mustn't repeat shown ones")
     compare: bool = Field(default=False, description="a comparison, without a new search")
     final: bool = Field(default=False, description="a final recipe is delivered")
+    details: bool = Field(
+        default=False, description="a recipe's details are shown, and none is chosen"
+    )
     constraints: Filters = Field(
         default_factory=Filters, description="constraints that must be in force after the turn"
     )

@@ -34,12 +34,15 @@ def anyio_backend() -> str:
 # ---------------------------------------------------------------- fakes
 
 
-def understood(intent: str, options: list[int] | None = None, relative=(), **constraints):
+def understood(
+    intent: str, options: list[int] | None = None, relative=(), food_request=None, **constraints
+):
     return Understanding(
         intent=intent,
         constraints=UnderstoodConstraints(**constraints),
         relative_changes=list(relative),
         options=options or [],
+        food_request=food_request,
     )
 
 
@@ -687,3 +690,246 @@ async def test_unsure_first_message_replies_in_english_first(monkeypatch) -> Non
     assert "English" in reply.system(0) and reply.facts(0)["language"] == "English"
     assert "Spanish" in reply.system(1)
     assert (await bot.state())["language"] == "es"
+
+
+# ---------------------------------------- Requirement: Food request carries over
+
+STEAK = cand(6, "Sauteed Hamburger Steak", 60, "high")
+FILET = cand(7, "Filet Mignon With Bacon Cream Sauce", 40, "low")
+GRILLED = cand(8, "Ultimate Grilled Steak", 30, "low")
+
+
+async def test_preferences_add_up() -> None:
+    script = [
+        understood("search", food_request="lunch"),
+        understood("other", food_request="lunch with meat"),  # a preference is never "other"
+        understood("refine", food_request="lunch with meat, filet mignon"),
+    ]
+    search = FakeSearch(found(TACOS, STEAK), found(STEAK, GRILLED), found(FILET, GRILLED))
+    bot, *_ = make_bot(script, search)
+
+    await bot.send("Estou com vontade de almoçar")
+    await bot.send("Gosto de coisas com carne")
+    await bot.send("Filet mignon, talvez")
+
+    assert len(search.requests) == 3  # the second and the third message each searched
+    third = search.requests[2].request.lower()
+    assert "lunch" in third and "meat" in third and "filet mignon" in third
+    assert (await bot.state())["request"] == "lunch with meat, filet mignon"
+
+
+async def test_new_topic_replaces_it() -> None:
+    script = [
+        understood("search", food_request="chicken"),
+        understood("search", food_request="a dessert"),
+    ]
+    (
+        bot,
+        *_,
+    ) = make_bot(script, FakeSearch(found(CACCIATORE, STIR_FRY), found(CAPRESE)))
+
+    await bot.send("I'd like some chicken")
+    await bot.send("actually, I want a dessert")
+
+    assert (await bot.state())["request"] == "a dessert"
+
+
+async def test_other_without_food_words_doesnt_search() -> None:
+    script = [understood("search", food_request="lunch"), understood("other", food_request="lunch")]
+    bot, *_, search, _ = make_bot(script, FakeSearch(found(TACOS, STEAK)))
+
+    await bot.send("Estou com vontade de almoçar")
+    await bot.send("obrigado!")
+
+    assert len(search.requests) == 1
+
+
+def test_unknown_constraint_values_are_dropped() -> None:
+    u = Understanding.model_validate(
+        {"intent": "refine", "constraints": {"diet": "meat", "cuisine": "brazilian",
+                                             "carb_level": "none", "max_time": 30}}
+    )  # fmt: skip
+    assert u.constraints == UnderstoodConstraints(max_time=30)
+
+
+def test_understand_prompt_keeps_a_food_request() -> None:
+    from tastyai.agents.orchestrator.understand import PROMPT, build_messages
+
+    assert "food_request" in PROMPT and "english" in PROMPT.lower()
+    assert "food_request" in Understanding.model_fields
+    text = build_messages("Filet mignon", [], [], food_request="lunch with meat")[1].content
+    assert "lunch with meat" in text
+
+
+# ---------------------------------------- Requirement: No cuisine guessed from a dish
+
+
+async def test_dish_name_only() -> None:
+    script = [understood("search", cuisine="american", food_request="filet mignon")]
+    bot, *_, search, _ = make_bot(script, FakeSearch(found(FILET, GRILLED)))
+
+    await bot.send("Filet mignon, talvez")
+
+    assert search.requests[0].constraints.cuisine is None
+    assert (await bot.state())["constraints"].cuisine is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Quero comida americana", "busco una cena italiana", "something from Mexico",
+     "un plat français", "etwas Indisches", "a Thai curry"],
+)  # fmt: skip
+def test_named_cuisine_is_kept(message) -> None:
+    from tastyai.agents.orchestrator.rules import names_a_cuisine
+
+    assert names_a_cuisine(message)
+
+
+def test_dish_names_dont_name_a_cuisine() -> None:
+    from tastyai.agents.orchestrator.rules import names_a_cuisine
+
+    for message in ["Filet mignon, talvez", "tacos please", "lasagna", "Quero mais detalhes"]:
+        assert not names_a_cuisine(message), message
+
+
+def test_understand_prompt_says_no_cuisine_from_a_dish() -> None:
+    from tastyai.agents.orchestrator.understand import PROMPT
+
+    assert "never from a dish" in PROMPT.lower()
+
+
+# ---------------------------------------- Requirement: Details without choosing
+
+
+class FakeDetails:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, str]] = []
+
+    async def __call__(self, option, language, callbacks=None):
+        from tastyai.agents.finalize import FinalRecipe
+
+        self.calls.append((option.id, language))
+        return FinalRecipe(
+            id=option.id, language=language, title="Filé mignon com molho de bacon",
+            description="Um filé.", total_time_min=option.total_time_min,
+            time_is_estimated=False, ingredients=["1 filé mignon", "2 fatias de bacon"],
+            steps=["Grelhe o filé.", "Sirva com o molho."], translated=True,
+            nutrition={"calories_kcal": 500},
+        )  # fmt: skip
+
+
+class CountingFinalize:
+    def __init__(self) -> None:
+        self.calls: list[int] = []
+
+    async def __call__(self, option, language, callbacks=None):
+        from tastyai.agents.finalize import FinalRecipe
+
+        self.calls.append(option.id)
+        return FinalRecipe(
+            id=option.id, language=language, title=option.title, description="",
+            total_time_min=option.total_time_min, time_is_estimated=False, ingredients=["x"],
+            steps=["y"], translated=True, nutrition={}, image_path="data/images/7.png",
+        )  # fmt: skip
+
+
+def details_bot(script, *results):
+    understand, reply = FakeUnderstandModel(script), FakeReplyModel("Quer essa?")
+    details, finalize = FakeDetails(), CountingFinalize()
+    deps = Deps(understand, reply, FakeSearch(*results), FakeCompare(), finalize=finalize,
+                details=details)  # fmt: skip
+    return Orchestrator(deps), reply, details, finalize
+
+
+PT_FILET = "Filet mignon, talvez, para o almoço de hoje"
+
+
+async def test_details() -> None:
+    script = [understood("search", food_request="filet mignon"), understood("details")]
+    bot, reply, details, finalize = details_bot(script, found(FILET))
+
+    await bot.send(PT_FILET)
+    turn = await bot.send_turn("Quero mais detalhes dele")
+
+    assert details.calls == [(7, "pt")]  # the only option, in the chat's language
+    assert "1 filé mignon" in turn.reply and "Grelhe o filé." in turn.reply
+    assert turn.reply.rstrip().endswith("Quer essa?")
+    assert finalize.calls == [] and turn.recipe is None  # no image, not chosen
+    assert (await bot.state())["chosen_id"] is None
+    assert reply.facts()["intent"] == "details" and "details" in reply.facts()
+    assert "details" in reply.system()
+
+
+async def test_details_then_choose() -> None:
+    script = [
+        understood("search", food_request="filet mignon"),
+        understood("details", [2]),
+        understood("choose"),  # "quero essa": no position, the one just detailed
+    ]
+    bot, _, details, finalize = details_bot(script, found(GRILLED, FILET))
+
+    await bot.send(PT_FILET)
+    await bot.send("Quero mais detalhes do segundo")
+    turn = await bot.send_turn("quero essa")
+
+    assert details.calls == [(7, "pt")]
+    assert finalize.calls == [7] and turn.recipe is not None and turn.recipe.image_path
+    assert (await bot.state())["chosen_id"] == 7
+
+
+async def test_details_with_several_options_and_no_position_asks_which() -> None:
+    script = [understood("search", food_request="steak"), understood("details")]
+    bot, reply, details, _ = details_bot(script, found(GRILLED, FILET))
+
+    await bot.send("I'd like a steak for dinner tonight")
+    await bot.send("tell me more about it")
+
+    assert details.calls == []
+    assert any("which" in n.lower() for n in reply.facts()["notes"])
+
+
+# ---------------------------------------- Requirement: Short answers keep the context
+
+
+async def test_no_after_details() -> None:
+    script = [understood("search", food_request="filet mignon"), understood("other")]
+    bot, _, reply, *_ = make_bot(script, FakeSearch(found(FILET, GRILLED)))
+
+    await bot.send(PT_FILET)
+    await bot.send("Não")
+
+    facts = reply.facts()
+    assert [o["title"] for o in facts["options_on_screen"]] == [FILET.title, GRILLED.title]
+    note = " ".join(facts["notes"]).lower()
+    assert "change" in note and "time" in note and "carb" in note and "ingredient" in note
+    assert "short answer" in reply.system().lower()
+
+
+async def test_long_off_topic_message_still_gets_no_options() -> None:
+    script = [understood("search", food_request="filet mignon"), understood("other")]
+    bot, _, reply, *_ = make_bot(script, FakeSearch(found(FILET, GRILLED)))
+
+    await bot.send(PT_FILET)
+    await bot.send("Que tempo vai fazer amanhã em Lisboa?")
+
+    assert "options_on_screen" not in reply.facts()
+    assert not reply.facts()["notes"]
+
+
+# ---------------------------------------- Requirement: Replies fit the number of options
+
+
+async def test_one_option() -> None:
+    bot, _, reply, *_ = make_bot([understood("search")], FakeSearch(found(STEAK, note="Only one")))
+
+    await bot.send(PT_FILET)
+
+    note = " ".join(reply.facts()["notes"]).lower()
+    assert "only one" in note and "which" in note
+    assert "one option" in reply.system().lower()
+
+
+async def test_several_options_get_no_one_option_note() -> None:
+    bot, _, reply, *_ = make_bot([understood("search")], FakeSearch(found(STEAK, GRILLED)))
+    await bot.send(PT_FILET)
+    assert not any("only one" in n.lower() for n in reply.facts()["notes"])

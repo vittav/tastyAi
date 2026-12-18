@@ -120,6 +120,7 @@ class _Run:
                 image_cost=(final.image_cost or 0.0) if final is not None else 0.0,
                 comparison=state.get("comparison"),
                 final=final,
+                details=getattr(result, "details", None),
                 facts=state.get("reply_facts"),
                 history=list(history),
                 trace_id=result.trace_id,

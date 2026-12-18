@@ -341,10 +341,11 @@ async def test_trace_link() -> None:
         yield Bot()
 
     tabs = ChatTabs(open_bot)
-    history = await tabs.respond("hola", [], "tab-1")
+    history, _ = await tabs.respond("hola", [], "tab-1")
     await tabs.close_all()
-    assert history[1]["content"] == "hola"
-    assert "http://lf/trace/abc123" in history[-1]["content"]  # under the reply
+    assert len(history) == 2  # the link is under the reply, not a message of its own
+    assert history[1]["content"].startswith("hola\n\n<sub>")
+    assert "http://lf/trace/abc123" in history[1]["content"]
 
 
 async def test_no_link_without_tracing() -> None:
@@ -357,9 +358,9 @@ async def test_no_link_without_tracing() -> None:
         yield Bot()
 
     tabs = ChatTabs(open_bot)
-    history = await tabs.respond("hola", [], "tab-1")
+    history, _ = await tabs.respond("hola", [], "tab-1")
     await tabs.close_all()
-    assert len(history) == 2
+    assert history[1]["content"] == "hola"
 
 
 def test_scores_go_to_the_trace(tracer, langfuse) -> None:

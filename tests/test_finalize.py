@@ -25,9 +25,18 @@ from tastyai.agents.finalize import (
 )
 from tastyai.agents.orchestrator.graph import Deps, Orchestrator, TurnResult
 from tastyai.agents.orchestrator.session import open_chat
+from tastyai.agents.orchestrator.state import Option
 from tastyai.chat import run_chat
 from tastyai.tools.image import image_prompt, make_dish_image
-from tastyai.web import ChatTabs
+from tastyai.web import (
+    EXAMPLES,
+    ChatTabs,
+    Panel,
+    build_app,
+    options_markdown,
+    panel_image,
+    recipe_markdown,
+)
 
 from conftest import ScriptedChatModel, search_call, submit_call
 
@@ -392,15 +401,108 @@ async def test_full_conversation_in_the_web_chat(tmp_path: Path) -> None:
     tabs = ChatTabs(tab_opener({"a": FakeTurnBot("a", recipe)}, []))
 
     history: list = []
+    panel = Panel()
     for text in ["hola", "más rápido", "choose"]:
-        history = await tabs.respond(text, history, "tab-1")
+        history, panel = await tabs.respond(text, history, "tab-1", panel=panel)
 
-    replies = [m for m in history if m["role"] == "assistant"]
-    assert [m["content"] for m in replies[:2]] == ["a: hola", "a: más rápido"]
-    last = replies[2:]
-    assert any("Pollo a la cazadora" in str(m["content"]) for m in last)  # the recipe card
-    assert any(str(image) in str(m["content"]) for m in last)  # the image
+    replies = [m["content"] for m in history if m["role"] == "assistant"]
+    assert replies == ["a: hola", "a: más rápido", "a: choose"]
+    assert panel.recipe is recipe
     await tabs.close_all()
+
+
+# ---------------------------------------------------------------- Requirement: Demo layout
+
+
+def as_option(c) -> Option:
+    return Option(**c.model_dump())
+
+
+class PanelBot(FakeTurnBot):
+    """Shows three options on "hola"; chooses the first on "choose"."""
+
+    async def send_turn(self, text: str, callbacks=None) -> TurnResult:
+        turn = await super().send_turn(text, callbacks)
+        if text == "hola":
+            turn.options = [as_option(c) for c in (CACCIATORE, LASAGNA, CAPRESE_DISH)]
+        turn.trace_url = "http://localhost:3000/trace/abc"
+        return turn
+
+
+CAPRESE_DISH = CACCIATORE.model_copy(update={"id": 3, "title": "Caprese Salad",
+                                             "total_time_min": 10})  # fmt: skip
+
+
+async def test_options_on_the_side() -> None:
+    tabs = ChatTabs(tab_opener({"a": PanelBot("a")}, []))
+
+    _, panel = await tabs.respond("hola", [], "tab-1", panel=Panel())
+
+    assert [o.title for o in panel.options] == ["Chicken Cacciatore", "Zucchini Lasagna",
+                                                "Caprese Salad"]  # fmt: skip
+    cards = options_markdown(panel.options)
+    for title, minutes in [("Chicken Cacciatore", 60), ("Zucchini Lasagna", 50),
+                           ("Caprese Salad", 10)]:  # fmt: skip
+        assert title in cards and f"{minutes} min" in cards
+    assert cards.count("low") >= 3  # carb level on every card
+    await tabs.close_all()
+
+
+async def test_recipe_on_the_side(tmp_path: Path) -> None:
+    image = tmp_path / "1.png"
+    image.write_bytes(b"png")
+    recipe = final_for(CACCIATORE, image_path=str(image))
+    tabs = ChatTabs(tab_opener({"a": PanelBot("a", recipe)}, []))
+
+    history, panel = await tabs.respond("hola", [], "tab-1", panel=Panel())
+    history, panel = await tabs.respond("choose", history, "tab-1", panel=panel)
+
+    assert panel.recipe is recipe
+    assert "Pollo a la cazadora" in recipe_markdown(panel.recipe)
+    assert panel_image(panel) == str(image.resolve())
+    chat = [m for m in history if m["role"] == "assistant"]
+    assert len(chat) == 2  # one message per reply: no card, no image in the chat
+    assert not any("Pollo a la cazadora" in str(m["content"]) for m in chat)
+    await tabs.close_all()
+
+
+async def test_trace_link_is_small_and_under_the_reply() -> None:
+    tabs = ChatTabs(tab_opener({"a": PanelBot("a")}, []))
+
+    history, _ = await tabs.respond("hola", [], "tab-1", panel=Panel())
+
+    [message] = [m for m in history if m["role"] == "assistant"]
+    text, link = message["content"].split("\n\n<sub>")
+    assert text == "a: hola"
+    assert "http://localhost:3000/trace/abc" in link and link.endswith("</sub>")
+    await tabs.close_all()
+
+
+async def test_example_buttons() -> None:
+    import gradio as gr
+
+    bot = FakeTurnBot("a")
+    tabs = ChatTabs(tab_opener({"a": bot}, []))
+    demo = build_app(tabs)
+
+    buttons = [b for b in demo.blocks.values() if isinstance(b, gr.Button)]
+    assert [b.value for b in buttons] == EXAMPLES
+    first = buttons[0]._id
+    [fn] = [f for f in demo.fns.values() if (first, "click") in f.targets]
+
+    class Request:
+        session_hash = "tab-1"
+
+    outputs = [out async for out in fn.fn([], "guest", Panel(), Request())]
+    assert bot.received == [EXAMPLES[0]]
+    history = outputs[-1][0]
+    assert history[0] == {"role": "user", "content": EXAMPLES[0]}
+    await tabs.close_all()
+
+
+def test_examples_are_the_brief_conversation() -> None:
+    assert EXAMPLES[0] == "Hola, busco una cena italiana que sea baja en carbohidratos"
+    assert len(EXAMPLES) == 4
 
 
 # ---------------------------------------------------------------- terminal chat

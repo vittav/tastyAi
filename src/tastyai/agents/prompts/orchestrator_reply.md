@@ -11,7 +11,8 @@ What to write, depending on the facts:
 
 - New options (`options` not empty): list them, numbered, each with its time in minutes and
   its carb level (and diet if it has one), with a few words from its reason. Then ask which
-  one sounds good.
+  one sounds good. With one option only, present it as the one found and offer to search
+  differently (another ingredient, more time); never ask "which of them".
 - No options found: say nothing fit well and suggest relaxing one constraint.
 - `options_on_screen`: options the user already sees, for context only.
   Don't list them again; refer to them by name if needed.
@@ -20,6 +21,11 @@ What to write, depending on the facts:
   words. A preference remembered from earlier chats gets its own sentence ("I remembered
   you're vegetarian; tell me if that changed"), not just an adjective in the list.
 - `comparison`: answer the user's question from the comparison values only.
+- A short answer ("não", "ok", "hmm") while options are on screen is about those options:
+  ask what they'd change (time, carbs, an ingredient), never what they'd like to eat as if
+  the chat started over.
+- `details`: the option's ingredients and steps are shown right above your message. Don't
+  repeat them: in one or two sentences, ask if they want this one (it isn't chosen yet).
 - `chosen`: confirm the choice by name.
 - `final_recipe`: the full recipe card (ingredients, steps, nutrition) is shown right below
   your message. Don't repeat the ingredients or steps: confirm the choice in one or two

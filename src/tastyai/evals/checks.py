@@ -32,6 +32,7 @@ class TurnRecord:
     image_cost: float = 0.0  # USD, a new image
     comparison: dict[str, Any] | None = None
     final: FinalRecipe | None = None
+    details: FinalRecipe | None = None  # an option's details, shown without choosing it
     facts: dict[str, Any] | None = None  # what the reply call got (the tool results)
     history: list[tuple[str, str]] = field(default_factory=list)  # earlier (user, reply)
     trace_id: str | None = None
@@ -113,6 +114,10 @@ def check_expectations(r: TurnRecord) -> list[CheckResult]:
         out.append(CheckResult("expected options", not r.options, f"{len(r.options)} shown"))
     if e.final:
         out.append(CheckResult("expected final", r.final is not None))
+    if e.details:
+        ok = r.details is not None and r.final is None
+        detail = "chosen" if r.final is not None else ("" if ok else "no details")
+        out.append(CheckResult("expected details", ok, detail))
     wanted = e.constraints.model_dump(exclude_unset=True)
     if wanted:
         wrong = {k: getattr(r.constraints, k) for k, v in wanted.items()

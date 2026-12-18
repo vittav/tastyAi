@@ -73,3 +73,18 @@ def grounded_reason(reason: str, result: dict[str, Any]) -> str:
     if diet:
         parts.append(", ".join(diet))
     return f"{result['title']}: {', '.join(parts)}."
+
+
+# ---------------------------------------------------------------- junk titles
+
+ARTICLES = ("a", "an", "the")
+GENERIC_TITLE_WORDS = (
+    "meal", "meals", "dish", "dishes", "food", "foods", "recipe", "recipes", "dinner",
+    "dinners", "lunch", "lunches", "supper", "suppers",
+)  # fmt: skip
+
+
+def is_junk_title(title: str) -> bool:
+    """Too generic to be a real recipe: only meal words and articles ("A Meal", not "Goulash")."""
+    words = [w for w in re.findall(r"[a-z]+", _plain(title)) if w not in ARTICLES]
+    return all(w in GENERIC_TITLE_WORDS for w in words)

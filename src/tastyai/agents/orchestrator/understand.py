@@ -25,6 +25,7 @@ def build_messages(
     options: Sequence[Option],
     history: Sequence[AnyMessage],
     constraints: Filters | None = None,
+    food_request: str | None = None,
 ) -> list[AnyMessage]:
     shown = "\n".join(f"{i}. {_describe(o)}" for i, o in enumerate(options, 1)) or "(none yet)"
     recent = "\n".join(
@@ -35,6 +36,7 @@ def build_messages(
     context = [
         f"Options shown to the user:\n{shown}",
         f"Current constraints: {current or 'none'}",
+        f"Current food request: {food_request or 'none yet'}",
     ]
     if recent:
         context.append(f"Recent conversation:\n{recent}")
@@ -49,9 +51,10 @@ async def understand(
     history: Sequence[AnyMessage],
     constraints: Filters | None = None,
     config: dict | None = None,
+    food_request: str | None = None,
 ) -> Understanding:
     structured = model.with_structured_output(Understanding, method="function_calling")
     result = await structured.ainvoke(
-        build_messages(message, options, history, constraints), config=config
+        build_messages(message, options, history, constraints, food_request), config=config
     )
     return result if isinstance(result, Understanding) else Understanding.model_validate(result)

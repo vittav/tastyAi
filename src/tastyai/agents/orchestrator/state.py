@@ -4,14 +4,14 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from tastyai.agents.orchestrator.language import LanguageState
 from tastyai.agents.search_models import Candidate, Filters, SearchResult
 from tastyai.data.cuisine import CUISINES
 from tastyai.store.models import CarbLevel, DietTag
 
-Intent = Literal["search", "refine", "compare", "choose", "other"]
+Intent = Literal["search", "refine", "compare", "choose", "details", "other"]
 RelativeChange = Literal["less_time", "less_carbs"]
 ConstraintName = Literal["max_time", "carb_level", "cuisine", "diet"]
 Cuisine = Literal[CUISINES]  # type: ignore[valid-type]
@@ -28,8 +28,20 @@ class UnderstoodConstraints(BaseModel):
     carb_level: CarbLevel | None = Field(
         default=None, description='"low" for low carb / keto, "medium", "high"'
     )
-    cuisine: Cuisine | None = Field(default=None, description="Only if the user names a cuisine")
+    cuisine: Cuisine | None = Field(
+        default=None,
+        description="Only if the user names a cuisine or a country, never from a dish name",
+    )
     diet: DietTag | None = Field(default=None, description="Only if the user asks for one")
+
+    @field_validator("carb_level", "cuisine", "diet", mode="wrap")
+    @classmethod
+    def _unknown_is_none(cls, value, handler):
+        """A value outside the list (diet "meat") means no constraint, not a failed turn."""
+        try:
+            return handler(value)
+        except ValidationError:
+            return None
 
 
 class Understanding(BaseModel):
@@ -37,8 +49,16 @@ class Understanding(BaseModel):
 
     intent: Intent = Field(
         description="search: a new request for food. refine: change the current options "
-        "(quicker, less carbs, something else like this). compare: a question about the "
-        "options shown. choose: the user picks one option. other: anything else."
+        "(quicker, less carbs, something else like this) or add a food preference. compare: "
+        "a question about the options shown. choose: the user picks one option. details: "
+        "the user wants to know more about one option without choosing it yet. other: "
+        "anything else."
+    )
+    food_request: str | None = Field(
+        default=None,
+        description="What the user wants to eat so far, in short English: the current food "
+        "request plus every food word of this message (an ingredient, a dish, a meal), or a "
+        "new one when the user changes topic. Null only when nothing about food was said yet.",
     )
     constraints: UnderstoodConstraints = Field(
         default_factory=UnderstoodConstraints,
@@ -68,7 +88,8 @@ class ChatState(TypedDict, total=False):
     language: str  # language_state.reply_code: the language replies are written in
     language_state: LanguageState
     constraints: Filters
-    request: str  # the message that started the current search, for follow-ups
+    request: str  # the running food request, in English ("lunch with meat, filet mignon")
+    details_id: int | None  # the option whose details were shown last
     options_shown: list[Option]
     last_options: list[Option]
     chosen_id: int | None
@@ -81,6 +102,7 @@ class ChatState(TypedDict, total=False):
     search_result: SearchResult | None
     comparison: dict[str, Any] | None
     chosen: Option | None
+    details: Any  # FinalRecipe | None: an option's ingredients and steps, not chosen
     final_recipe: Any  # FinalRecipe | None (finalize imports this module's neighbours)
     notes: list[str]
     reply_facts: dict[str, Any] | None

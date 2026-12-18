@@ -218,15 +218,26 @@ async def open_chat(
         async def compare(ids: list[int]) -> dict[str, Any]:
             return await call_tool(compare_tool, {"ids": ids})
 
-        async def finalize(
+        async def card(
             option: Option, language: str, callbacks: list | None = None
-        ) -> FinalRecipe:
+        ) -> tuple[dict[str, Any], FinalRecipe]:
             recipe = await call_tool(get_tool, {"id": option.id})
             if "error" in recipe:
                 raise RuntimeError(f"get_recipe failed: {recipe['error']}")
             final = await finalize_recipe(
                 recipe, language, format_model or default, config={"callbacks": callbacks or []}
             )
+            return recipe, final
+
+        async def details(
+            option: Option, language: str, callbacks: list | None = None
+        ) -> FinalRecipe:
+            return (await card(option, language, callbacks))[1]  # no image: not chosen
+
+        async def finalize(
+            option: Option, language: str, callbacks: list | None = None
+        ) -> FinalRecipe:
+            recipe, final = await card(option, language, callbacks)
             with tracer.span("image", as_type="generation", input={"id": option.id}) as span:
                 image = await make_dish_image(recipe, generate, images_dir=images_dir)
                 span.update(
@@ -248,7 +259,14 @@ async def open_chat(
             )
 
         bot = Orchestrator(
-            Deps(understand_model or default, reply_model or default, search, compare, finalize),
+            Deps(
+                understand_model or default,
+                reply_model or default,
+                search,
+                compare,
+                finalize,
+                details,
+            ),
             checkpointer=checkpointer,
         )
         session = ChatSession(

@@ -1,0 +1,13 @@
+name: meat-pt
+description: Portuguese, preferences that add up (lunch, meat, filet mignon), details without choosing, a short "no"
+language: pt
+turns:
+  - say: Estou com vontade de almoçar
+  - say: Gosto de coisas com carne
+    expect: {options: new}
+  - say: Filet mignon, talvez
+    expect: {options: new}
+  - say: Quero mais detalhes dele
+    expect: {options: none, details: true}
+  - say: Não
+    expect: {options: none}
