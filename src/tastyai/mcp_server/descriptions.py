@@ -28,7 +28,8 @@ LIMIT = "How many results to return (1 to 10, default 5). Larger values are capp
 
 GET_RECIPE = (
     "Full recipe by id: title, ingredients, directions, total_time_min, time_is_estimated, "
-    "carb_level, cuisine, diet_tags and link. Use it for the recipe the user picked. "
+    "carb_level, carbs_g (estimated grams of carbs per serving, may be null), cuisine, "
+    "diet_tags and link. Use it for the recipe the user picked. "
     "Returns an error message if the id doesn't exist."
 )
 RECIPE_ID = "Recipe id, as returned by search_recipes."

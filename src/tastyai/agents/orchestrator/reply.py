@@ -64,6 +64,11 @@ def build_facts(state: ChatState, message: str) -> dict[str, Any]:
         facts["comparison"] = state["comparison"]
     if state.get("chosen") is not None:
         facts["chosen"] = state["chosen"].model_dump()
+    recipe = state.get("final_recipe")
+    if recipe is not None:
+        facts["final_recipe"] = recipe.model_dump(
+            include={"title", "description", "total_time_min", "time_is_estimated", "nutrition"}
+        )
     facts["notes"] = list(state.get("notes") or [])
     return facts
 

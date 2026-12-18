@@ -20,5 +20,8 @@ What to write, depending on the facts:
   words.
 - `comparison`: answer the user's question from the comparison values only.
 - `chosen`: confirm the choice by name.
+- `final_recipe`: the full recipe card (ingredients, steps, nutrition) is shown right below
+  your message. Don't repeat the ingredients or steps: confirm the choice in one or two
+  sentences, with the time, and say the nutrition values are estimates.
 - `intent` is `other` with nothing else to say: reply briefly and steer the user back to
   finding a meal (ask what they'd like to eat).

@@ -41,6 +41,8 @@ def read_recipes(path: Path) -> list[Recipe]:
     df = pd.read_parquet(path)
     for column in LIST_COLUMNS:
         df[column] = df[column].map(list)  # Parquet lists come back as numpy arrays
+    if "carbs_g" in df:  # NaN (no LLM label) is not valid JSON: make it None
+        df["carbs_g"] = df["carbs_g"].astype(object).where(df["carbs_g"].notna(), None)
     return [Recipe.model_validate(row) for row in df.to_dict(orient="records")]
 
 

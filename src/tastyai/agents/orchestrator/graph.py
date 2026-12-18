@@ -4,7 +4,7 @@ start (language) -> understand -> search | compare | choose | other -> reply
 """
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -13,6 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
+from tastyai.agents.finalize import FinalRecipe
 from tastyai.agents.orchestrator.language import update_language
 from tastyai.agents.orchestrator.reply import build_facts, loosened_notes, write_reply
 from tastyai.agents.orchestrator.rules import apply_relative, merge_constraints, resolve_options
@@ -29,10 +30,13 @@ CHECKPOINT_TYPES = [
     ("tastyai.agents.orchestrator.state", "Understanding"),
     ("tastyai.agents.orchestrator.state", "UnderstoodConstraints"),
     ("tastyai.agents.orchestrator.language", "LanguageState"),
+    ("tastyai.agents.finalize", "FinalRecipe"),
+    ("tastyai.agents.finalize", "Nutrition"),
 ]
 
 SearchFn = Callable[[SearchRequest, list | None], Awaitable[SearchResult]]
 CompareFn = Callable[[list[int]], Awaitable[dict[str, Any]]]
+FinalizeFn = Callable[[Option, str, list | None], Awaitable[FinalRecipe]]
 
 
 @dataclass
@@ -41,6 +45,13 @@ class Deps:
     reply_model: Any  # chat model
     search: SearchFn  # the search agent, on the chat's MCP connection
     compare: CompareFn  # MCP compare_recipes
+    finalize: FinalizeFn | None = None  # get_recipe + format call + image; None: only confirm
+
+
+@dataclass
+class TurnResult:
+    reply: str
+    recipe: FinalRecipe | None = field(default=None)
 
 
 def _message(state: ChatState) -> str:
@@ -76,6 +87,7 @@ def build_graph(deps: Deps) -> StateGraph:
             "search_result": None,
             "comparison": None,
             "chosen": None,
+            "final_recipe": None,
             "notes": [],
             "reply_facts": None,
         }
@@ -140,14 +152,21 @@ def build_graph(deps: Deps) -> StateGraph:
             return {"notes": ["Comparing needs at least two options: ask which ones."]}
         return {"comparison": await deps.compare([o.id for o in meant])}
 
-    async def choose_node(state: ChatState) -> dict:
+    async def choose_node(state: ChatState, config: RunnableConfig) -> dict:
         options = state["last_options"]
         meant, invalid = resolve_options(state["understanding"].options, options)
         if invalid or not options:
             return {"notes": [_invalid_note(invalid or [1], options)]}
         if len(meant) != 1:
             return {"notes": ["It isn't clear which option the user picked: ask which one."]}
-        return {"chosen_id": meant[0].id, "chosen": meant[0]}
+        chosen = meant[0]
+        update: dict = {"chosen_id": chosen.id, "chosen": chosen}
+        if deps.finalize is not None:
+            recipe = await deps.finalize(chosen, state["language"], config.get("callbacks"))
+            update["final_recipe"] = recipe
+            if recipe.image_error:
+                update["notes"] = ["The image of the dish couldn't be made: say so briefly."]
+        return update
 
     async def other_node(state: ChatState) -> dict:
         return {}
@@ -181,10 +200,16 @@ class Orchestrator:
         serde = JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
         self.graph = build_graph(deps).compile(checkpointer=MemorySaver(serde=serde))
 
-    async def send(self, text: str, thread_id: str = "chat", callbacks: list | None = None) -> str:
+    async def send_turn(
+        self, text: str, thread_id: str = "chat", callbacks: list | None = None
+    ) -> TurnResult:
+        """The reply, and the final recipe when this turn chose one."""
         config = {"configurable": {"thread_id": thread_id}, "callbacks": callbacks or []}
         state = await self.graph.ainvoke({"messages": [HumanMessage(text)]}, config=config)
-        return str(state["messages"][-1].content)
+        return TurnResult(str(state["messages"][-1].content), state.get("final_recipe"))
+
+    async def send(self, text: str, thread_id: str = "chat", callbacks: list | None = None) -> str:
+        return (await self.send_turn(text, thread_id, callbacks)).reply
 
     async def state(self, thread_id: str = "chat") -> dict[str, Any]:
         snapshot = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})

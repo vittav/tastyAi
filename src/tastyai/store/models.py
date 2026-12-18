@@ -22,6 +22,7 @@ class Recipe(BaseModel):
     carb_level: CarbLevel
     cuisine: str
     diet_tags: list[DietTag]
+    carbs_g: float | None = None  # LLM estimate per serving; None when labeled by the rules
 
 
 class RecipeSummary(BaseModel):

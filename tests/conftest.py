@@ -57,6 +57,7 @@ def store_recipe(
     carb_level: str = "medium",
     diet_tags: list[str] | None = None,
     ner: list[str] | None = None,
+    carbs_g: float | None = None,
 ) -> dict:
     """One row shaped like data/recipes_clean.parquet."""
     ner = ner or ["salt", "pepper", "water"]
@@ -72,7 +73,11 @@ def store_recipe(
         "carb_level": carb_level,
         "cuisine": cuisine,
         "diet_tags": diet_tags if diet_tags is not None else [],
+        "carbs_g": carbs_g if carbs_g is not None else CARBS_BY_LEVEL[carb_level],
     }
+
+
+CARBS_BY_LEVEL = {"low": 10.0, "medium": 30.0, "high": 60.0}
 
 
 STORE_RECIPES = [

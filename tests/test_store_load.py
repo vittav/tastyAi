@@ -114,3 +114,16 @@ def test_payload_indexes_on_real_qdrant() -> None:
     finally:
         client.delete_collection(name)
         client.close()
+
+
+def test_missing_carb_label_is_read_as_none(tmp_path: Path) -> None:
+    from tastyai.store.load import read_recipes
+
+    rows = [dict(r) for r in STORE_RECIPES[:2]]
+    rows[1]["carbs_g"] = None  # pandas stores it as NaN
+    path = tmp_path / "r.parquet"
+    pd.DataFrame(rows).to_parquet(path, index=False)
+
+    recipes = read_recipes(path)
+
+    assert recipes[0].carbs_g == 10.0 and recipes[1].carbs_g is None

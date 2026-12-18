@@ -71,5 +71,6 @@ class ChatState(TypedDict, total=False):
     search_result: SearchResult | None
     comparison: dict[str, Any] | None
     chosen: Option | None
+    final_recipe: Any  # FinalRecipe | None (finalize imports this module's neighbours)
     notes: list[str]
     reply_facts: dict[str, Any] | None

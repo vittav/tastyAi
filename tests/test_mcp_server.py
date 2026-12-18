@@ -7,7 +7,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from tastyai.mcp_server.server import COMPARE_FIELDS, MAX_LIMIT, build_server
 
-from conftest import STORE_RECIPES
+from conftest import STORE_RECIPES, store_recipe
 
 pytestmark = pytest.mark.anyio
 BY_ID = {r["id"]: r for r in STORE_RECIPES}
@@ -122,8 +122,16 @@ async def test_get_existing_id(session) -> None:
 
     assert recipe == BY_ID[101]
     for field in ["title", "ingredients", "directions", "total_time_min", "carb_level",
-                  "cuisine", "diet_tags", "link"]:  # fmt: skip
+                  "carbs_g", "cuisine", "diet_tags", "link"]:  # fmt: skip
         assert field in recipe
+    assert recipe["carbs_g"] == 10.0  # Chicken Cacciatore, low carb
+
+
+async def test_get_recipe_without_a_carb_label(loaded_store) -> None:
+    from tastyai.store.models import Recipe
+
+    row = store_recipe(150, "Old Row") | {"carbs_g": None}
+    assert Recipe.model_validate(row).carbs_g is None  # rows labeled by the rules have no grams
 
 
 async def test_get_unknown_id(session) -> None:

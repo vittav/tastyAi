@@ -8,6 +8,7 @@ from typing import Any
 
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 
+from tastyai.agents.finalize import render_recipe
 from tastyai.agents.orchestrator.session import open_chat
 
 GREETING = "TastyAI: tell me what you'd like to eat, in any language. Type 'exit' to quit."
@@ -31,9 +32,13 @@ async def run_chat(
                 continue
             usage = UsageMetadataCallbackHandler()
             started = time.perf_counter()
-            reply = await bot.send(text, callbacks=[usage])
+            turn = await bot.send_turn(text, callbacks=[usage])
             tokens = sum(u.get("total_tokens", 0) for u in usage.usage_metadata.values())
-            write(f"\ntastyai> {reply}")
+            write(f"\ntastyai> {turn.reply}")
+            if turn.recipe is not None:
+                write("\n" + render_recipe(turn.recipe))
+                if turn.recipe.image_path:
+                    write(f"\nImage: {turn.recipe.image_path}")
             write(f"  ({time.perf_counter() - started:.1f}s, {tokens:,} tokens)")
 
 

@@ -537,6 +537,9 @@ async def test_reply_is_saved_in_the_messages() -> None:
 # ---------------------------------------- Requirement: One MCP connection per chat
 
 
+UNUSED = object()  # format model and image generator: these chats never choose a recipe
+
+
 @pytest.fixture
 def counting_opener(loaded_store):
     """Opens the MCP server on the in-memory store and counts how often it's started."""
@@ -572,7 +575,7 @@ async def test_several_searches_one_server(counting_opener) -> None:
 
     async with open_chat(
         opener=counting_opener, understand_model=understand, reply_model=FakeReplyModel(),
-        search_model=search_model,
+        search_model=search_model, format_model=UNUSED, image_generator=UNUSED,
     ) as bot:  # fmt: skip
         await bot.send("low-carb Italian dinner")
         await bot.send("something quicker than the first?")
@@ -596,7 +599,7 @@ async def test_search_agent_respects_refine_exclusions_and_time(counting_opener)
     ])  # fmt: skip
     async with open_chat(
         opener=counting_opener, understand_model=understand, reply_model=FakeReplyModel(),
-        search_model=search_model,
+        search_model=search_model, format_model=UNUSED, image_generator=UNUSED,
     ) as bot:  # fmt: skip
         await bot.send("low-carb Italian dinner")
         await bot.send("something quicker than the first?")
@@ -612,9 +615,11 @@ class FakeBot:
     def __init__(self) -> None:
         self.received: list[str] = []
 
-    async def send(self, text: str, callbacks=None) -> str:
+    async def send_turn(self, text: str, callbacks=None):
+        from tastyai.agents.orchestrator.graph import TurnResult
+
         self.received.append(text)
-        return f"echo {len(self.received)}"
+        return TurnResult(reply=f"echo {len(self.received)}")
 
 
 async def test_chat_session() -> None:
