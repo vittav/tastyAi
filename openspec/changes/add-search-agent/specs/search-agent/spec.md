@@ -70,3 +70,24 @@ The agent SHALL return 2-3 candidates (id, title, total_time_min, carb_level and
 #### Scenario: Invented id
 - **WHEN** the model returns an id that no search returned
 - **THEN** that candidate is dropped from the output
+
+### Requirement: Time filter needs a time word
+Code SHALL only accept a `max_time` chosen by the model when the request contains a time word from a fixed list ("quick", "fast", "rápido", "rapido", "minutes", "minutos" and similar). Otherwise the search runs without it.
+
+#### Scenario: No time word
+- **WHEN** the request is "cena italiana" with no constraints and the model sets `max_time=30`
+- **THEN** the search runs without `max_time`
+
+### Requirement: Obvious high-carb titles are dropped for low carb
+When the search uses `carb_level="low"`, code SHALL drop results whose title has an obvious high-carb word (pasta, spaghetti, noodle, macaroni, bread, pizza, cake, pie, cookie, brownie and similar) before the model sees them, because the carb tag misses ingredients that are only in the ingredient lines.
+
+#### Scenario: Pasta in a low-carb search
+- **WHEN** a low-carb search returns "Perfect Pasta Supper"
+- **THEN** it isn't shown to the model and isn't a candidate
+
+### Requirement: Reasons stick to what the results show
+The candidates' reasons SHALL only mention what the search results show (title, cuisine, time, carb level, diet). They SHALL NOT claim anything about ingredients the agent hasn't seen.
+
+#### Scenario: No sugar request
+- **WHEN** the request is "a vegan dessert with no sugar"
+- **THEN** no reason says a recipe "does not contain sugar"

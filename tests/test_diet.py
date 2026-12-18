@@ -1,9 +1,9 @@
 """Requirement: Tag diets."""
 
-from conftest import raw_row
-
 from tastyai.data.diet import diet_tags
 from tastyai.data.pipeline import run_pipeline
+
+from conftest import raw_row
 
 
 def test_vegetarian() -> None:

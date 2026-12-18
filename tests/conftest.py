@@ -2,9 +2,13 @@ import hashlib
 import json
 import math
 import re
+import uuid
 
 import pandas as pd
 import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 
 
 def raw_row(
@@ -141,3 +145,70 @@ def loaded_store(memory_client, fake_embedder, recipes_parquet):
 
     main(["--parquet", str(recipes_parquet)], client=memory_client, embedder=fake_embedder)
     return RecipeStore(memory_client, fake_embedder, collection="recipes")
+
+
+# ---------------------------------------------------------------- search agent
+
+
+def _tool_call(name: str, args: dict) -> dict:
+    return {"name": name, "args": args, "id": f"call_{uuid.uuid4().hex[:8]}", "type": "tool_call"}
+
+
+def search_call(query: str, max_time: int | None = None) -> AIMessage:
+    """What a model says when it wants to search."""
+    args = {"query": query} | ({"max_time": max_time} if max_time is not None else {})
+    return AIMessage(content="", tool_calls=[_tool_call("search_recipes", args)])
+
+
+def submit_call(picks: list[tuple[int, str]], note: str | None = None) -> AIMessage:
+    """What a model says when it hands in its candidates."""
+    args = {"candidates": [{"id": i, "reason": r} for i, r in picks]}
+    if note is not None:
+        args["note"] = note
+    return AIMessage(content="", tool_calls=[_tool_call("submit_candidates", args)])
+
+
+class ScriptedChatModel(BaseChatModel):
+    """Returns the scripted AIMessages in order and records every message list it was sent."""
+
+    script: list[AIMessage]
+    received: list[list[BaseMessage]] = []
+
+    def bind_tools(self, tools, **kwargs):  # the agent binds tools; the script already has them
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        self.received.append(list(messages))
+        turn = len(self.received) - 1
+        message = self.script[turn] if turn < len(self.script) else AIMessage(content="done")
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+
+class RecordingTool:
+    """Wraps the MCP search tool and records the arguments of every call that reaches MCP."""
+
+    def __init__(self, tool) -> None:
+        self.tool = tool
+        self.name = tool.name
+        self.calls: list[dict] = []
+
+    async def ainvoke(self, tool_call: dict):
+        self.calls.append(dict(tool_call["args"]))
+        return await self.tool.ainvoke(tool_call)
+
+
+@pytest.fixture
+async def mcp_search(loaded_store):
+    """The real MCP search tool (via langchain-mcp-adapters) on the in-memory store, recorded."""
+    from langchain_mcp_adapters.tools import load_mcp_tools
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from tastyai.mcp_server.server import build_server
+
+    async with create_connected_server_and_client_session(build_server(loaded_store)) as session:
+        tools = {t.name: t for t in await load_mcp_tools(session)}
+        yield RecordingTool(tools["search_recipes"])

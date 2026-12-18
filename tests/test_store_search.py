@@ -3,8 +3,10 @@
 from unittest.mock import patch
 
 import pytest
-from conftest import STORE_RECIPES
+
 from tastyai.store.models import Recipe, RecipeSummary
+
+from conftest import STORE_RECIPES
 
 
 def test_returns_summaries_best_first(loaded_store) -> None:

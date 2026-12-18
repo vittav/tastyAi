@@ -1,10 +1,11 @@
 """Requirements: Build the embedding text, Embed locally."""
 
 import pytest
-from conftest import STORE_RECIPES, store_recipe
 
 from tastyai.store.embedding import EMBEDDING_DIM, MODEL_NAME, FastEmbedder, embedding_text
 from tastyai.store.models import Recipe
+
+from conftest import STORE_RECIPES, store_recipe
 
 
 def _recipe(**overrides) -> Recipe:

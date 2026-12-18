@@ -1,8 +1,8 @@
 """Requirement: Clean the recipes."""
 
-from conftest import raw_row
-
 from tastyai.data.clean import clean_recipes, dedupe_titles, parse_list, parse_lists
+
+from conftest import raw_row
 
 
 def test_stringified_lists_are_parsed() -> None:

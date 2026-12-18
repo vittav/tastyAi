@@ -4,10 +4,11 @@ import math
 
 import pandas as pd
 import pytest
-from conftest import raw_row
 
 from tastyai.data.pipeline import OUTPUT_COLUMNS, print_report, run_pipeline
 from tastyai.data.sample import sample_recipes
+
+from conftest import raw_row
 
 
 def _pool(n_known: int, n_other: int) -> pd.DataFrame:

@@ -9,6 +9,9 @@ requires-python = ">=3.12"
 dependencies = [
     "fastembed>=0.10.0",
     "huggingface-hub>=2.7.0",
+    "langchain-mcp-adapters>=0.3.2",
+    "langchain-openai>=1.8.11",
+    "langgraph>=1.3.4",
     "mcp>=1.24,<2",
     "pandas>=3.1.2",
     "pyarrow>=26.0.1",
@@ -31,6 +34,9 @@ testpaths = ["tests"]
 filterwarnings = [
     # In-memory Qdrant (unit tests) ignores payload indexes; they're checked on the real server.
     "ignore:Payload indexes have no effect in the local Qdrant:UserWarning",
+    # create_react_agent works through LangGraph 1.x; moving to langchain.agents.create_agent
+    # would add the `langchain` package (see README log).
+    "ignore:create_react_agent has been moved:DeprecationWarning",
 ]
 markers = [
     "integration: needs the real embedding model (downloaded on first run) or a running Qdrant; skip with -m 'not integration'",
@@ -42,3 +48,8 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+# Stable grouping: ruff otherwise guesses differently depending on what's installed.
+known-first-party = ["tastyai"]
+known-local-folder = ["conftest"]

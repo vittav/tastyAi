@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from conftest import STORE_RECIPES
+
 from tastyai.store.load import main
 from tastyai.store.recipe_store import INDEXED_FIELDS, ensure_collection
+
+from conftest import STORE_RECIPES
 
 COLLECTION = "recipes"
 

@@ -3,9 +3,11 @@
 import json
 
 import pytest
-from conftest import STORE_RECIPES
 from mcp.shared.memory import create_connected_server_and_client_session
+
 from tastyai.mcp_server.server import COMPARE_FIELDS, MAX_LIMIT, build_server
+
+from conftest import STORE_RECIPES
 
 pytestmark = pytest.mark.anyio
 BY_ID = {r["id"]: r for r in STORE_RECIPES}
