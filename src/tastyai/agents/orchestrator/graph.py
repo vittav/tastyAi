@@ -77,7 +77,7 @@ def build_graph(deps: Deps) -> StateGraph:
         )
         return {
             "language_state": language,
-            "language": language.code,
+            "language": language.reply_code,
             "constraints": state.get("constraints", Filters()),
             "options_shown": state.get("options_shown", []),
             "last_options": shown,

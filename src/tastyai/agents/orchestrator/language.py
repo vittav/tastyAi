@@ -1,7 +1,7 @@
 """Chat language with langdetect (no LLM), limited to the languages we support.
 
-- First message: its language. Below 0.9 confidence it's provisional, and the next message of
-  4 or more words sets it.
+- First message: its language. Below 0.9 confidence it's provisional: replies are in English
+  until the next message of 4 or more words sets it.
 - After that, switch on a message of 6 or more words in another language, or on the second
   message in a row in the same new language.
 """
@@ -29,6 +29,11 @@ class LanguageState(BaseModel):
     code: str
     provisional: bool = False
     pending: str | None = None  # another language seen in the previous message
+
+    @property
+    def reply_code(self) -> str:
+        """The language replies are written in: English while the language is provisional."""
+        return DEFAULT_LANGUAGE if self.provisional else self.code
 
 
 def _factory() -> DetectorFactory:

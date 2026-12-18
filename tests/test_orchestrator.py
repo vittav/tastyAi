@@ -665,3 +665,24 @@ async def test_off_topic_reply_doesnt_get_the_options_again() -> None:
     assert [o["title"] for o in reply.facts()["options_on_screen"]] == [
         "Chicken Cacciatore", "Zucchini Lasagna",
     ]  # fmt: skip
+
+
+def test_provisional_language_replies_in_english() -> None:
+    (first,) = chain("I'd like a quick vegetarian lunch")  # Italian 0.71 to langdetect
+    assert first.provisional and first.code == "it"
+    assert first.reply_code == "en"
+    assert LanguageState(code="es").reply_code == "es"
+
+
+async def test_unsure_first_message_replies_in_english_first(monkeypatch) -> None:
+    answers = iter([("it", 0.6), ("es", 0.7)])
+    monkeypatch.setattr(language, "detect_language", lambda text: next(answers))
+    script = [understood("search", cuisine="italian"), understood("refine")]
+    bot, _, reply, *_ = make_bot(script, FakeSearch(found(CACCIATORE), found(LASAGNA)))
+
+    await bot.send("una cena italiana")
+    await bot.send("quiero algo con pollo")
+
+    assert "English" in reply.system(0) and reply.facts(0)["language"] == "English"
+    assert "Spanish" in reply.system(1)
+    assert (await bot.state())["language"] == "es"

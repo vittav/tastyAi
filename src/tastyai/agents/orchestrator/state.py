@@ -59,7 +59,7 @@ class Understanding(BaseModel):
 class ChatState(TypedDict, total=False):
     # kept for the whole chat
     messages: Annotated[list[AnyMessage], add_messages]
-    language: str  # language_state.code, the language replies are written in
+    language: str  # language_state.reply_code: the language replies are written in
     language_state: LanguageState
     constraints: Filters
     request: str  # the message that started the current search, for follow-ups
