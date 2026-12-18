@@ -16,5 +16,5 @@
 
 ## 3. Check
 - [x] 3.1 All tests pass
-- [ ] 3.2 Run the brief's conversation in Spanish, then one in Portuguese and one in English, in the terminal chat
+- [x] 3.2 Run the brief's conversation in Spanish, then one in Portuguese and one in English, in the terminal chat
 - [x] 3.3 Note tokens and time per turn, and log anything weird in the README

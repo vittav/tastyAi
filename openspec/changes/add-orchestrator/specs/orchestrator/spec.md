@@ -8,7 +8,7 @@ The orchestrator SHALL be a LangGraph graph that owns the conversation state: th
 - **THEN** the next search still has `carb_level="low"` and `cuisine="italian"`
 
 ### Requirement: Language
-The orchestrator SHALL detect the language with a plain function (no LLM), only choosing among English, Spanish, Portuguese, French, Italian and German, and reply in that language for the whole chat. English recipe titles SHALL be removed from the message before detecting. If the first message's detection is below 0.9 confidence, the language is provisional and the next message of 4 or more words sets it. After that, the language SHALL switch only on a message of 6 or more words, or after two messages in a row in the new language.
+The orchestrator SHALL detect the language with a plain function (no LLM), choosing only among English, Spanish, Portuguese, French, Italian and German, and reply in that language for the whole chat. English recipe titles SHALL be removed from the message before detecting.
 
 #### Scenario: Spanish chat
 - **WHEN** the first message is "Hola, busco una cena italiana que sea baja en carbohidratos"
@@ -18,8 +18,11 @@ The orchestrator SHALL detect the language with a plain function (no LLM), only 
 - **WHEN** the first message is "I'd like a quick Mexican dinner" and the detector leans to Catalan
 - **THEN** the reply is in English
 
+### Requirement: Language switching
+If the first message is detected below 0.9 confidence, the language SHALL be provisional and the next message of 4 or more words sets it. After that, the language SHALL switch only on a message of 6 or more words, or after two messages in a row in the new language.
+
 #### Scenario: Unsure first message
-- **WHEN** the first message is "una cena italiana" with low confidence, and the next is "quiero algo con pollo por favor"
+- **WHEN** the first message is detected below 0.9 confidence and the next is "quiero algo con pollo"
 - **THEN** the chat's language is Spanish from the second reply on
 
 #### Scenario: Short message doesn't switch

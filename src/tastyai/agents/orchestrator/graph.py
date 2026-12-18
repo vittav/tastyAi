@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
-from tastyai.agents.orchestrator.language import next_language
+from tastyai.agents.orchestrator.language import update_language
 from tastyai.agents.orchestrator.reply import build_facts, loosened_notes, write_reply
 from tastyai.agents.orchestrator.rules import apply_relative, merge_constraints, resolve_options
 from tastyai.agents.orchestrator.state import ChatState, Option
@@ -28,6 +28,7 @@ CHECKPOINT_TYPES = [
     ("tastyai.agents.orchestrator.state", "Option"),
     ("tastyai.agents.orchestrator.state", "Understanding"),
     ("tastyai.agents.orchestrator.state", "UnderstoodConstraints"),
+    ("tastyai.agents.orchestrator.language", "LanguageState"),
 ]
 
 SearchFn = Callable[[SearchRequest, list | None], Awaitable[SearchResult]]
@@ -60,10 +61,12 @@ def _invalid_note(invalid: list[int], options: list[Option]) -> str:
 def build_graph(deps: Deps) -> StateGraph:
     async def start(state: ChatState) -> dict:
         shown = state.get("last_options", [])
+        language = update_language(
+            state.get("language_state"), _message(state), ignore=[o.title for o in shown]
+        )
         return {
-            "language": next_language(
-                state.get("language"), _message(state), ignore=[o.title for o in shown]
-            ),
+            "language_state": language,
+            "language": language.code,
             "constraints": state.get("constraints", Filters()),
             "options_shown": state.get("options_shown", []),
             "last_options": shown,

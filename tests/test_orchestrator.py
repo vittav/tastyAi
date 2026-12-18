@@ -7,8 +7,14 @@ from contextlib import asynccontextmanager
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage
 
+from tastyai.agents.orchestrator import language
 from tastyai.agents.orchestrator.graph import Deps, Orchestrator
-from tastyai.agents.orchestrator.language import language_name, next_language
+from tastyai.agents.orchestrator.language import (
+    LanguageState,
+    detect_language,
+    language_name,
+    update_language,
+)
 from tastyai.agents.orchestrator.rules import apply_relative, merge_constraints, resolve_options
 from tastyai.agents.orchestrator.session import open_chat
 from tastyai.agents.orchestrator.state import Option, Understanding, UnderstoodConstraints
@@ -193,20 +199,104 @@ async def test_real_switch() -> None:
     assert "English" in reply.system(1) and "English" in reply.system(2)
 
 
-def test_language_rules() -> None:
-    assert next_language(None, SPANISH_FIRST) == "es"
-    assert next_language("es", "ok") == "es"
-    assert next_language("es", "Quiero algo vegetariano") == "es"  # 3 words: never switches
-    assert next_language("es", "Actually, can you answer in English from now on?") == "en"
-    assert next_language("es", "Me quedo con el segundo, gracias") == "es"
-    assert next_language("en", "Oi, quero algo rápido com frango para o jantar") == "pt"
+def chain(*messages: str, ignore=()) -> list[LanguageState]:
+    """The language state after each message of a chat."""
+    states, current = [], None
+    for message in messages:
+        current = update_language(current, message, ignore=ignore)
+        states.append(current)
+    return states
+
+
+def test_only_supported_languages_are_detected() -> None:
+    assert detect_language("I'd like a quick Mexican dinner")[0] == "en"  # Catalan without the rule
+    assert detect_language("ok")[0] in language.SUPPORTED  # Slovak without the rule
+    assert set(language.SUPPORTED) == {"en", "es", "pt", "fr", "it", "de"}
     assert language_name("es") == "Spanish" and language_name("pt") == "Portuguese"
+
+
+def test_unsupported_language_ruled_out() -> None:
+    (first,) = chain("I'd like a quick Mexican dinner")
+    assert first.code == "en" and first.provisional  # 0.57: provisional
+
+
+def test_confident_first_message_sets_the_language() -> None:
+    (first,) = chain(SPANISH_FIRST)
+    assert first == LanguageState(code="es", provisional=False)
+
+
+def test_unsure_first_message(monkeypatch) -> None:
+    answers = iter([("it", 0.6), ("es", 0.7)])  # "ok" is too short to be detected
+    monkeypatch.setattr(language, "detect_language", lambda text: next(answers))
+
+    first, short, second = chain("una cena italiana", "ok", "quiero algo con pollo por favor")
+
+    assert first.code == "it" and first.provisional
+    assert short == first  # under 4 words: still provisional, not detected
+    assert second == LanguageState(code="es", provisional=False)  # 4+ words sets it, any confidence
+
+
+def test_unsure_first_message_with_the_real_detector() -> None:
+    # langdetect is sure "una cena italiana" is Italian; the 6-word Spanish message switches it
+    _, second = chain("una cena italiana", "quiero algo con pollo por favor")
+    assert second.code == "es"
+
+
+def test_short_message_doesnt_switch_but_two_in_a_row_do() -> None:
+    states = chain(
+        "Oi! Quero um almoço vegetariano rápido",
+        "Qual delas demora menos?",  # Spanish to langdetect, 4 words
+        "Vou ficar com a primeira",  # Portuguese again: resets
+        "Qual delas demora menos?",
+        "Me quedo con el segundo",  # second Spanish message in a row
+    )
+    assert [s.code for s in states] == ["pt", "pt", "pt", "pt", "es"]
+    assert states[1].pending == "es" and states[2].pending is None
+
+
+def test_six_words_switch_at_once() -> None:
+    _, switched = chain(SPANISH_FIRST, "Actually, can you answer in English from now on?")
+    assert switched.code == "en" and switched.pending is None
+
+
+def test_tiny_messages_never_count() -> None:
+    states = chain(SPANISH_FIRST, "ok", "ok", "thanks", "yes please")
+    assert all(s.code == "es" for s in states)
 
 
 def test_option_titles_dont_switch_the_language() -> None:
     titles = ["Chicken Cacciatore Sounds Good With Grilled Vegetables"]
     message = "Chicken Cacciatore Sounds Good With Grilled Vegetables, gracias"
-    assert next_language("es", message, ignore=titles) == "es"
+    _, after = chain(SPANISH_FIRST, message, ignore=titles)
+    assert after.code == "es" and after.pending is None
+
+
+async def test_unsupported_language_ruled_out_in_the_chat() -> None:
+    bot, _, reply, *_ = make_bot(
+        [understood("search", cuisine="mexican")], FakeSearch(found(TACOS))
+    )
+    await bot.send("I'd like a quick Mexican dinner")
+    assert "English" in reply.system()
+
+
+async def test_unsure_first_message_in_the_chat() -> None:
+    script = [understood("search", cuisine="italian"), understood("refine")]
+    bot, _, reply, *_ = make_bot(script, FakeSearch(found(CACCIATORE), found(LASAGNA)))
+
+    await bot.send("una cena italiana")
+    await bot.send("quiero algo con pollo por favor")
+
+    assert "Spanish" in reply.system(1)
+
+
+async def test_short_message_doesnt_switch_in_the_chat() -> None:
+    script = [understood("search", diet="vegetarian"), understood("compare")]
+    bot, _, reply, *_ = make_bot(script, FakeSearch(found(CAPRESE, LASAGNA)))
+
+    await bot.send("Oi! Quero um almoço vegetariano rápido")
+    await bot.send("Qual delas demora menos?")
+
+    assert "Portuguese" in reply.system(1)
 
 
 # ---------------------------------------- Requirement: Understand each message

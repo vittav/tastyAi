@@ -6,6 +6,7 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
+from tastyai.agents.orchestrator.language import LanguageState
 from tastyai.agents.search_models import Candidate, Filters, SearchResult
 from tastyai.data.cuisine import CUISINES
 from tastyai.store.models import CarbLevel, DietTag
@@ -58,7 +59,8 @@ class Understanding(BaseModel):
 class ChatState(TypedDict, total=False):
     # kept for the whole chat
     messages: Annotated[list[AnyMessage], add_messages]
-    language: str
+    language: str  # language_state.code, the language replies are written in
+    language_state: LanguageState
     constraints: Filters
     request: str  # the message that started the current search, for follow-ups
     options_shown: list[Option]
