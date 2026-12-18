@@ -1,4 +1,5 @@
-# Unit tests on every push: no secrets, no model calls (integration tests are skipped).
+# Unit and browser tests on every push: no secrets, no model calls (integration tests are
+# skipped). The browser tests need Chromium's headless shell, installed below.
 name: tests
 
 on:
@@ -14,6 +15,12 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --locked
+      # The web tests (tests/test_web.py) drive the page in headless Chromium
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('uv.lock') }}
+      - run: uv run playwright install --with-deps --only-shell chromium
       - run: uv run ruff check src tests
       - run: uv run ruff format --check src tests
       - run: uv run pytest -q -m "not integration"
