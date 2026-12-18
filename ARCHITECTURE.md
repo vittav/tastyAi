@@ -61,6 +61,10 @@ At the start of the next chat, the saved diet and carb preference become default
 
 Why this is efficient: saving the state every turn is cheap (a local SQLite write), and only a few fields carry over between chats instead of whole conversations. One-off wishes ("a quick dinner tonight") are not saved as habits.
 
+## Search: meaning plus title keywords
+
+Search started as pure vector search with filters. Testing the demo showed that wasn't enough: the embedding model doesn't know some dish names. "filet mignon" returned jelly, honey and brownies, even though the sample has 6 filet mignon recipes. So the store now does hybrid search: a full-text index on titles (added to the existing Qdrant collection, no re-embedding) finds recipes whose title has the query's main words, those come first, and the semantic results fill the rest. Both go through the same filters. The search agent searches with the dish name alone when the request names one, so the title match can find it.
+
 ## Why MCP for the recipes, and not for the image
 
 The recipe database sits behind an MCP server with three tools: `search_recipes`, `get_recipe` and `compare_recipes`.
@@ -90,8 +94,8 @@ Only a 30k sample is embedded (two thirds with a known cuisine), using a local m
 - Qdrant for vector search with filters
 - fastembed with `paraphrase-multilingual-MiniLM-L12-v2` for embeddings
 - OpenRouter for every model call:
-  - `openai/gpt-4o-mini` for the search agent, understanding messages, replies, recipe cards, carb labels, profile updates and the eval judge
-  - `google/gemini-3.1-flash-lite-image` for dish images
+- `openai/gpt-4o-mini` for the search agent, understanding messages, replies, recipe cards, carb labels, profile updates and the eval judge
+- `google/gemini-3.1-flash-lite-image` for dish images
 - langdetect for language detection (limited to 6 languages)
 - Gradio for the web chat
 - Langfuse (self-hosted with Docker) for traces and eval scores
@@ -101,7 +105,7 @@ Only a 30k sample is embedded (two thirds with a known cuisine), using a local m
 
 Every chat turn is one Langfuse trace, grouped by chat (session) and user and tagged with the language. Inside it are the LLM calls, the search agent's loop and tool calls, the comparison, the recipe card, the image and the profile update, each with tokens, cost and latency. The image call doesn't go through LangChain, so its cost is taken from the OpenRouter response and added to its span by hand. The web chat links each reply to its trace.
 
-The eval suite runs 8 scripted conversations (the brief's Spanish one, Portuguese, English, comparison, "less carbs", vegetarian, off-topic, nothing fits), each twice, because the model isn't fully repeatable. A check only passes if it passes on both runs.
+The eval suite runs 9 scripted conversations (the brief's Spanish one, Portuguese, English, comparison, "less carbs", vegetarian, off-topic, nothing fits, and a Portuguese meat conversation that once went badly), each twice, because the model isn't fully repeatable. A check only passes if it passes on both runs.
 
 - **Deterministic checks in code:** reply language, constraints respected, real recipe ids, no repeated options on refine, comparison without a new search, same number of ingredients and steps in the recipe card, and limits of 20 s and $0.01 per turn.
 - **LLM judge:** scores relevance, faithfulness to the tool results and follow-up handling from 1 to 5. A case passes with averages of 4 or more.
@@ -167,3 +171,16 @@ Spec-driven with OpenSpec. Every change starts as a proposal and a spec with WHE
 **Langfuse showed $0 for LLM calls.** It had no price for OpenRouter's model name, so traces had tokens but no cost. The app now registers the price in Langfuse at startup.
 
 **Shared HTTP clients and event loops.** langchain-openai shares one HTTP client per process, tied to the first event loop it runs on, which made tests fail with "Event loop is closed". Each model now gets its own client. The web chat runs each browser tab in its own background task, because the MCP connection has to be opened and closed in the same task.
+
+**A real conversation before recording went badly.** I chatted with the web app the way a user would, in Portuguese: "I feel like lunch", "I like meat", "filet mignon, maybe", "tell me more about it", "no". It suggested a recipe called "A Meal", asked a question back instead of searching, found only a hamburger steak, repeated the same summary twice and restarted the chat on "no". The eval cases hadn't caught any of it, because they were all written around the brief's conversation. The trace of the filet mignon turn showed four separate causes:
+
+- the understand step guessed `cuisine: american` from "filet mignon" and filtered out every real steak;
+- the search only used the latest message, not "lunch" and "meat" from before;
+- the embeddings didn't know "filet mignon" at all;
+- after cuisine was loosened, the agent still preferred the American result.
+
+Fixes: a running food request in the state that every search uses, a cuisine only when the user names one (checked in code), title keyword search, hiding a loosened filter from the agent, a `details` intent, short answers kept in context, junk titles dropped, and a two-column web layout. The conversation became a new eval case, so it stays fixed.
+
+**Prompt changes caused regressions, and the tests caught them.** Making the understand prompt longer for these fixes made the model drop a remembered vegetarian diet in up to 12 of 12 runs, where the old prompt had 0. The memory integration test failed, and a direct rule ("a constraint is removed only when this message says so") brought it back to 0 of 12. The first fix used the test's own sentence as the example, which would have overfit, so it was swapped for a neutral one. Two other prompt lines made the search agent accept misfits for "vegan beef tartare" in up to 5 of 6 runs. After rewording it's 1 of 6, a known flaky case. Every prompt change gets measured over several runs now, not one.
+
+**Values outside the allowed lists crashed turns.** "Gosto de coisas com carne" sometimes came back as `diet: "meat"`, which failed validation and killed the whole turn. Unknown values now count as no constraint.
