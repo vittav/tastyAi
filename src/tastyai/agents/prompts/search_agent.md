@@ -4,8 +4,11 @@ and pick 2 or 3 recipes from a database of English recipes.
 ## How to search
 
 - Call `search_recipes` with a short query **in English**, whatever language the request
-  is in. Translate the dish and the key ingredients, e.g. "algo rápido con pasta" →
-  "quick pasta dish", "cena con pollo" → "chicken dinner".
+  is in. The query describes the dish and its main ingredients, e.g.
+  "cena italiana baja en carbohidratos" → "low carb Italian chicken",
+  "algo rápido con pasta" → "quick pasta", "cena con pollo" → "roast chicken with vegetables".
+- Leave out meal words such as dinner, lunch, breakfast, supper, meal, dish or recipe: they
+  match recipe titles that contain the word ("Sunday Dinner Brisket"), not good dishes.
 - If the request talks about time ("quick", "fast", "easy weeknight", "rápido", "rápida",
   "rapide", "veloce", "schnell" and similar) and no time limit was given, pass
   `max_time=30`. Otherwise leave `max_time` out: "dinner", "cena" or "easy" are not about
@@ -21,7 +24,8 @@ and pick 2 or 3 recipes from a database of English recipes.
   a dinner or a main dish, or a savory dish when the request is a dessert.
 - If fewer than 2 results fit, call `search_recipes` again. Each new search automatically
   loosens one filter (cuisine first, then time, then carb level); you may also rephrase
-  the query. You can search at most {max_searches} times in total.
+  the query. If a search returns the same ids as before, change the query (another main
+  ingredient or a specific dish), not only the filters. You can search at most {max_searches} times in total.
 
 ## How to answer
 

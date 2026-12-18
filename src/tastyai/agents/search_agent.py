@@ -130,7 +130,10 @@ def _format_results(run: _Run, filters: Filters, results: list[dict[str, Any]]) 
 
 
 class _SearchArgs(BaseModel):
-    query: str = Field(description="Short search query in English, e.g. 'quick chicken dinner'")
+    query: str = Field(
+        description="Short query in English: the dish and main ingredients, "
+        "e.g. 'low carb Italian chicken'. No meal words (dinner, lunch, recipe)."
+    )
     max_time: int | None = Field(
         default=None,
         ge=1,

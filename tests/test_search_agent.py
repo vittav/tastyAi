@@ -423,3 +423,10 @@ async def test_no_sugar_request(mcp_search) -> None:
 def test_prompt_says_reasons_only_use_the_results() -> None:
     text = PROMPT.lower()
     assert "reason" in text and "ingredient" in text
+
+
+def test_prompt_says_no_meal_words_and_change_the_query_on_repeats() -> None:
+    text = PROMPT.lower()
+    assert "meal words" in text and "low carb italian chicken" in text
+    assert "chicken dinner" not in text and 'dish", "cena' not in text  # old example is gone
+    assert "same ids" in text and "change the query" in text
