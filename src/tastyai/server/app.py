@@ -1,18 +1,22 @@
 """The chat API routes. Everything a page needs comes back as JSON, errors included."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from tastyai.memory.store import normalize_user
 from tastyai.server.models import ChatRequest, ChatResponse, ProfileOut, ThreadOut
 from tastyai.server.sessions import SessionManager, ThreadOwnedByAnother
 
+WEB_DIR = Path(__file__).resolve().parents[3] / "web"
 
-def create_app(manager: SessionManager | None = None) -> FastAPI:
-    """The app around `manager` (tests pass one with fake sessions)."""
+
+def create_app(manager: SessionManager | None = None, web_dir: Path = WEB_DIR) -> FastAPI:
+    """The app around `manager` (tests pass one with fake sessions), with the web app at /."""
     if manager is None:
         from tastyai.server.sessions import default_manager
 
@@ -62,4 +66,6 @@ def create_app(manager: SessionManager | None = None) -> FastAPI:
             raise HTTPException(404, f"no image for recipe {recipe_id}")
         return FileResponse(path, media_type="image/png")
 
+    if web_dir.is_dir():  # after the API routes: / is the web app
+        app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
     return app

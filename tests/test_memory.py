@@ -2,7 +2,6 @@
 
 Temporary SQLite files and fake models, no API calls."""
 
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -26,7 +25,6 @@ from tastyai.memory.profile import (
 )
 from tastyai.memory.store import normalize_user, open_profile_store
 from tastyai.memory.update import PROMPT, extract_update
-from tastyai.web import ChatTabs
 
 from conftest import ScriptedChatModel, search_call, submit_call
 
@@ -319,37 +317,3 @@ async def test_forget_as_first_message_in_english(chats: Chat) -> None:
     async with chats.open([]) as bot:
         turn = await bot.send_turn("/forget")
     assert "forgot" in turn.reply.lower() or "deleted" in turn.reply.lower()
-
-
-# ---------------------------------------------------------------- web chat name field
-
-
-class NamedBot:
-    def __init__(self, user: str) -> None:
-        self.user = user
-
-    async def send_turn(self, text: str, callbacks=None):
-        from tastyai.agents.orchestrator.graph import TurnResult
-
-        return TurnResult(reply=f"{self.user}: {text}")
-
-
-async def test_web_name_field() -> None:
-    opened: list[str] = []
-    closed: list[str] = []
-
-    @asynccontextmanager
-    async def open_named(user: str = "guest"):
-        opened.append(user)
-        try:
-            yield NamedBot(user)
-        finally:
-            closed.append(user)
-
-    tabs = ChatTabs(open_named)
-    assert (await tabs.send("tab-1", "hola", user="Ana")).reply == "ana: hola"
-    assert (await tabs.send("tab-1", "otra", user="ana")).reply == "ana: otra"  # same chat
-    assert (await tabs.send("tab-1", "hi", user="Bruno")).reply == "bruno: hi"  # new user
-    assert opened == ["ana", "bruno"] and closed == ["ana"]
-    assert (await tabs.send("tab-2", "hey")).reply == "guest: hey"
-    await tabs.close_all()

@@ -97,13 +97,13 @@ Only a 30k sample is embedded (two thirds with a known cuisine), using a local m
 - `openai/gpt-4o-mini` for the search agent, understanding messages, replies, recipe cards, carb labels, profile updates and the eval judge
 - `google/gemini-3.1-flash-lite-image` for dish images
 - langdetect for language detection (limited to 6 languages)
-- Gradio for the web chat
+- FastAPI and uvicorn for the chat API, and a single-page web app in plain HTML, CSS and JavaScript (`web/`, "The Sunlit Test Kitchen" design)
 - Langfuse (self-hosted with Docker) for traces and eval scores
 - GitHub Actions for CI
 
 ## Observability and evals
 
-Every chat turn is one Langfuse trace, grouped by chat (session) and user and tagged with the language. Inside it are the LLM calls, the search agent's loop and tool calls, the comparison, the recipe card, the image and the profile update, each with tokens, cost and latency. The image call doesn't go through LangChain, so its cost is taken from the OpenRouter response and added to its span by hand. The web chat links each reply to its trace.
+Every chat turn is one Langfuse trace, grouped by chat (session) and user and tagged with the language. Inside it are the LLM calls, the search agent's loop and tool calls, the comparison, the recipe card, the image and the profile update, each with tokens, cost and latency. The image call doesn't go through LangChain, so its cost is taken from the OpenRouter response and added to its span by hand. In the web app, a small "trace" link under each reply opens the turn's intent, latency, tokens and cost, with a link to its Langfuse trace.
 
 The eval suite runs 9 scripted conversations (the brief's Spanish one, Portuguese, English, comparison, "less carbs", vegetarian, off-topic, nothing fits, and a Portuguese meat conversation that once went badly), each twice, because the model isn't fully repeatable. A check only passes if it passes on both runs.
 
@@ -170,7 +170,7 @@ Spec-driven with OpenSpec. Every change starts as a proposal and a spec with WHE
 
 **Langfuse showed $0 for LLM calls.** It had no price for OpenRouter's model name, so traces had tokens but no cost. The app now registers the price in Langfuse at startup.
 
-**Shared HTTP clients and event loops.** langchain-openai shares one HTTP client per process, tied to the first event loop it runs on, which made tests fail with "Event loop is closed". Each model now gets its own client. The web chat runs each browser tab in its own background task, because the MCP connection has to be opened and closed in the same task.
+**Shared HTTP clients and event loops.** langchain-openai shares one HTTP client per process, tied to the first event loop it runs on, which made tests fail with "Event loop is closed". Each model now gets its own client. The chat API runs each chat thread in its own background task, because the MCP connection has to be opened and closed in the same task.
 
 **A real conversation before recording went badly.** I chatted with the web app the way a user would, in Portuguese: "I feel like lunch", "I like meat", "filet mignon, maybe", "tell me more about it", "no". It suggested a recipe called "A Meal", asked a question back instead of searching, found only a hamburger steak, repeated the same summary twice and restarted the chat on "no". The eval cases hadn't caught any of it, because they were all written around the brief's conversation. The trace of the filet mignon turn showed four separate causes:
 

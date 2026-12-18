@@ -9,7 +9,6 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.3",
     "fastembed>=0.10.0",
-    "gradio>=6.34.0",
     "huggingface-hub>=2.7.0",
     "langchain-mcp-adapters>=0.3.2",
     "langchain-openai>=1.8.11",
@@ -33,6 +32,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-playwright>=0.10.0",
     "ruff>=0.17.7",
 ]
 

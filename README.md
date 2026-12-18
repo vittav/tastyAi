@@ -47,12 +47,44 @@ What each piece is and why:
 
 **Stack:** Python 3.12, uv, LangGraph, FastMCP, Qdrant, fastembed, OpenRouter, Langfuse, pytest.
 
+## Running it
+
+You need Docker, [uv](https://docs.astral.sh/uv/) and an OpenRouter API key.
+
+```bash
+uv sync
+cp .env.example .env            # add OPENROUTER_API_KEY (and the Langfuse keys for traces)
+docker run -d -p 6333:6333 -v "$PWD/qdrant_data:/qdrant/storage" qdrant/qdrant
+uv run python -m tastyai.data.pipeline --sample-size 30000   # RecipeNLG -> data/recipes_clean.parquet
+uv run python -m tastyai.store.load                          # embed and load into Qdrant
+uv run --env-file .env python -m tastyai.server
+```
+
+Then open **http://localhost:8000**: pick a name and ask for a meal in any language. The server listens on localhost only (`--host` and `--port` change that). The same port serves the chat API (`POST /api/chat`, `GET /api/threads/{id}`, `GET`/`DELETE /api/profile/{user}`, `GET /api/images/{id}`), with its docs at `/docs`.
+
+Other entry points:
+
+- `uv run --env-file .env python -m tastyai.chat`: the same assistant in the terminal
+- `uv run pytest -m "not integration"`: unit and browser tests, no API calls (the browser tests need `uv run playwright install chromium` once)
+- `uv run --env-file .env pytest -m integration`: tests against the real models and Qdrant
+- `uv run --env-file .env python -m tastyai.evals`: the eval suite, scored in Langfuse
+
+Screenshots of the brief's conversation and a Portuguese one are in `docs/screenshots/`, and the design the page follows is in `docs/design/`.
+
 ## Decisions & issues log
 
 Newest on top. Whenever something doesn't work like planned it goes here, and if it changes a spec, the spec gets fixed in its own commit.
 
 | Date | Type | What happened | What I did |
 |---|---|---|---|
+| 2026-12-18 | Result | redesign-web-app: the brief's Spanish conversation and a Portuguese fridge conversation in the browser against the real server: strips with carb grams and the listed ingredients (3/3 used), Compare on two strips, Show nutrition filling the same comparison, the image wait, the recipe card with its image, details in the drawer and Choose from it, the trace panel, and switching names back to a resumed chat. No console errors. Screenshots in `docs/screenshots/` | - |
+| 2026-12-18 | Issue | Replies still list the options in text ("1. **Pizza…** - 15 minutos…") above the strips that show the same options. The reply prompt was written for the terminal and Gradio, where the text was the only place the options appeared | Not fixed: it's the orchestrator's reply prompt, not this change. Next step: tell the reply step the options are on screen, as it already does for the comparison table |
+| 2026-12-18 | Issue | "Muéstrame la información nutricional de estas recetas" filled the comparison with calories, protein, carbs and fat, but the reply repeated time and carbs and didn't mention the nutrition or that it's estimated. The view itself marks it as estimated | Not fixed (orchestrator reply). Logged for the reply prompt work above |
+| 2026-12-18 | Decision | The page is plain HTML, CSS and JavaScript with the design's tokens copied into `web/style.css`, not the design file's Tailwind CDN: no build step, it works offline, and the browser tests block every request outside the local server. Google Fonts load when there's a network and fall back to Georgia and system fonts otherwise | - |
+| 2026-12-18 | Decision | Strip buttons send numbered messages with the title ("Me quedo con la opción 2: Hot Italian Beef Salad"), so the orchestrator resolves them like typed ones. "Compare" needs two strips: the first click marks one, the second sends "Compara las opciones 1 y 2". Buttons on older strips are disabled, because the numbers only mean something for the latest options | - |
+| 2026-12-18 | Known limit | The "recipe and image are being prepared" wait shows when choosing with a button. A typed "me quedo con el segundo" shows the normal wait, because the page can't know a turn will make an image before the reply comes back | Accepted. The wait still blocks sending |
+| 2026-12-18 | Known limit | A resumed chat shows its messages with the latest options and comparison under the last reply (the API keeps only the latest), and a link to reopen the recipe card. Past replies have no trace link, because past metrics aren't kept | Accepted |
+| 2026-12-18 | Decision | Removed the Gradio chat (`tastyai.web`), its tests and the gradio dependency. The chat API's tests cover one session per thread and the trace links; the browser tests cover the page | - |
 | 2026-12-18 | Result | add-chat-api: the brief's Spanish conversation with curl on `localhost:8000`: every turn returns only its parts (options with carb grams, comparison, recipe with `image_url` that serves the PNG), `remembered` on a new chat, and metrics (intent, latency, tokens, cost, trace link). `GET /api/threads/{id}` returns the 8 messages and the latest options, comparison and recipe. Tokens and cost match the Langfuse trace (5,757 tokens, $0.000852) | - |
 | 2026-12-18 | Issue | Through the API, every turn of a thread had the same trace id: FastAPI 0.168 opens an OpenTelemetry span per request, and the thread's session task, created inside the first request, inherited it, so every later turn joined that request's trace | Session tasks start with an empty context. Langfuse already drops FastAPI's own spans |
 | 2026-12-18 | Issue | The API's cost and Langfuse's didn't match ($0.00098 vs $0.00041 on one turn): OpenAI caches long prompts, Langfuse counts cached input apart and our model price had no cache price (so it was free), while our cost counted it as normal input | Both use the cached-input price ($0.075 per million for gpt-4o-mini); the Langfuse model price is replaced when it lacks it. Evals cost a bit less from now on |
@@ -118,7 +150,9 @@ Newest on top. Whenever something doesn't work like planned it goes here, and if
 
 ```
 openspec/       specs and changes (how this was built)
-src/tastyai/    data, store, mcp_server, agents, memory, evals
+src/tastyai/    data, store, mcp_server, agents, memory, evals, server (chat API)
+web/            the web app: one page, plain HTML, CSS and JavaScript
+docs/           the design reference and screenshots
 tests/          one test per spec scenario
 data/           local only, not committed
 ```

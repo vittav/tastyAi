@@ -18,7 +18,6 @@ from tastyai.chat import run_chat
 from tastyai.memory.profile import ProfileUpdate
 from tastyai.observability import LangfuseTracer, NoTracer, make_tracer
 from tastyai.tools.image import GeneratedImage, make_dish_image
-from tastyai.web import ChatTabs
 
 from conftest import ScriptedChatModel, search_call, submit_call
 
@@ -329,38 +328,6 @@ async def test_terminal_prints_the_trace_id() -> None:
     out: list[str] = []
     await run_chat(open_bot, lambda prompt: next(said), out.append)
     assert any("trace abc123" in line for line in out)
-
-
-async def test_trace_link() -> None:
-    class Bot:
-        async def send_turn(self, text, callbacks=None):
-            return TurnResult("hola", trace_id="abc123", trace_url="http://lf/trace/abc123")
-
-    @asynccontextmanager
-    async def open_bot(user: str = "guest"):
-        yield Bot()
-
-    tabs = ChatTabs(open_bot)
-    history, _ = await tabs.respond("hola", [], "tab-1")
-    await tabs.close_all()
-    assert len(history) == 2  # the link is under the reply, not a message of its own
-    assert history[1]["content"].startswith("hola\n\n<sub>")
-    assert "http://lf/trace/abc123" in history[1]["content"]
-
-
-async def test_no_link_without_tracing() -> None:
-    class Bot:
-        async def send_turn(self, text, callbacks=None):
-            return TurnResult("hola")
-
-    @asynccontextmanager
-    async def open_bot(user: str = "guest"):
-        yield Bot()
-
-    tabs = ChatTabs(open_bot)
-    history, _ = await tabs.respond("hola", [], "tab-1")
-    await tabs.close_all()
-    assert history[1]["content"] == "hola"
 
 
 def test_scores_go_to_the_trace(tracer, langfuse) -> None:
